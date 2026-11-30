@@ -7,6 +7,7 @@ use App\Http\Requests\Passport\CommSendEmailVerify;
 use App\Jobs\SendEmailJob;
 use App\Models\InviteCode;
 use App\Models\User;
+use App\Services\Auth\DisposableEmailDomains;
 use App\Services\CaptchaService;
 use App\Utils\CacheKey;
 use App\Utils\Helper;
@@ -27,6 +28,10 @@ class CommController extends Controller
 
         $inputEmail = $request->input('email');
         $email = User::normalizeEmail($inputEmail);
+
+        if (app(DisposableEmailDomains::class)->blocks($email) && !User::byEmail($email)->exists()) {
+            return $this->fail([400, __('Please use a permanent email address.')]);
+        }
 
         // 检查白名单后缀限制
         if ((int) admin_setting('email_whitelist_enable', 0)) {

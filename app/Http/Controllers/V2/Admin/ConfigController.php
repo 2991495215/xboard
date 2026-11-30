@@ -173,6 +173,8 @@ class ConfigController extends Controller
                 'email_verify' => (bool) admin_setting('email_verify', 0),
                 'safe_mode_enable' => (bool) admin_setting('safe_mode_enable', 0),
                 'secure_path' => admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key')))),
+                'email_disposable_block_enable' => (bool) admin_setting('email_disposable_block_enable', false),
+                'email_disposable_sync_time' => admin_setting('email_disposable_sync_time', \App\Services\Auth\DisposableEmailDomains::DEFAULT_TIME),
                 'email_whitelist_enable' => (bool) admin_setting('email_whitelist_enable', 0),
                 'email_whitelist_suffix' => admin_setting('email_whitelist_suffix', Dict::EMAIL_WHITELIST_SUFFIX_DEFAULT),
                 'email_gmail_limit_enable' => (bool) admin_setting('email_gmail_limit_enable', 0),
@@ -211,6 +213,17 @@ class ConfigController extends Controller
     public function save(ConfigSave $request)
     {
         $data = $request->validated();
+        if (!empty($data['email_disposable_block_enable'])) {
+            $blocklist = app(\App\Services\Auth\DisposableEmailDomains::class);
+            if (!$blocklist->hasList()) {
+                try {
+                    $blocklist->refresh();
+                } catch (\Exception $e) {
+                    report($e);
+                    return $this->fail([503, __('Temporary email blocklist could not be downloaded. Please retry.')]);
+                }
+            }
+        }
 
         $templateKeys = [
             'subscribe_template_singbox' => 'singbox',

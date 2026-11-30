@@ -2,6 +2,7 @@
 
 namespace App\Console;
 
+use App\Services\Auth\DisposableEmailDomains;
 use App\Services\Plugin\PluginManager;
 use App\Utils\CacheKey;
 use Illuminate\Console\Scheduling\Schedule;
@@ -44,6 +45,12 @@ class Kernel extends ConsoleKernel
         $schedule->command('horizon:snapshot')->everyFiveMinutes()->onOneServer();
         // cleanup stale online_count (GC for Redis TTL expiration)
         $schedule->command('cleanup:online-status')->everyFiveMinutes()->onOneServer();
+        if (admin_setting('email_disposable_block_enable', false)) {
+            $schedule->call(fn () => app(DisposableEmailDomains::class)->refresh())
+                ->name('auth:refresh-disposable-email-domains')
+                ->dailyAt(admin_setting('email_disposable_sync_time', DisposableEmailDomains::DEFAULT_TIME))
+                ->timezone('Asia/Shanghai')->onOneServer()->withoutOverlapping(5);
+        }
         // backup Timing
         // if (env('ENABLE_AUTO_BACKUP_AND_UPDATE', false)) {
         //     $schedule->command('backup:database', ['true'])->daily()->onOneServer();

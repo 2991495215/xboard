@@ -51,6 +51,10 @@ class RegisterService
             return [false, $captchaError];
         }
 
+        if (app(DisposableEmailDomains::class)->blocks($request->input('email'))) {
+            return [false, [400, __('Please use a permanent email address.')]];
+        }
+
         // 检查邮箱白名单
         if ((int) admin_setting('email_whitelist_enable', 0)) {
             if (

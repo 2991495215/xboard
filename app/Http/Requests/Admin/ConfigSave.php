@@ -82,6 +82,8 @@ class ConfigSave extends FormRequest
         'android_version' => '',
         'android_download_url' => '',
         // safe
+        'email_disposable_block_enable' => 'boolean',
+        'email_disposable_sync_time' => 'date_format:H:i',
         'email_whitelist_enable' => 'boolean',
         'email_whitelist_suffix' => 'nullable|array',
         'email_gmail_limit_enable' => 'boolean',
