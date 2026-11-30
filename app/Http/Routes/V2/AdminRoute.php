@@ -39,6 +39,7 @@ class AdminRoute
                 $router->get('/getEmailTemplate', [ConfigController::class, 'getEmailTemplate']);
                 $router->get('/getThemeTemplate', [ConfigController::class, 'getThemeTemplate']);
                 $router->post('/setTelegramWebhook', [ConfigController::class, 'setTelegramWebhook']);
+                $router->post('/testDisposableEmail', [ConfigController::class, 'testDisposableEmail']);
                 $router->post('/testSendMail', [ConfigController::class, 'testSendMail']);
             });
 

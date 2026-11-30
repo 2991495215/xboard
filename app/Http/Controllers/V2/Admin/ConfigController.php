@@ -33,6 +33,21 @@ class ConfigController extends Controller
         return $this->success($files);
     }
 
+    public function testDisposableEmail(Request $request)
+    {
+        $domain = strtolower(trim($request->validate(['domain' => 'required|string|max:253'])['domain']));
+        if (!str_contains($domain, '.') || !filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+            return $this->fail([422, 'Invalid email domain']);
+        }
+
+        $blocklist = app(\App\Services\Auth\DisposableEmailDomains::class);
+        return $this->success([
+            'enabled' => (bool) admin_setting('email_disposable_block_enable', false),
+            'ready' => $blocklist->hasList(),
+            'blocked' => $blocklist->blocks('probe@' . $domain),
+        ]);
+    }
+
     public function testSendMail(Request $request)
     {
         $mailLog = MailService::sendEmail([
