@@ -29,7 +29,9 @@ class CommController extends Controller
         $inputEmail = $request->input('email');
         $email = User::normalizeEmail($inputEmail);
 
-        if (app(DisposableEmailDomains::class)->blocks($email) && !User::byEmail($email)->exists()) {
+        $isPasswordReset = $request->boolean('isForgetPassword');
+        if (app(DisposableEmailDomains::class)->blocks($email)
+            && (!$isPasswordReset || !User::byEmail($email)->exists())) {
             return $this->fail([400, __('Please use a permanent email address.')]);
         }
 
@@ -60,7 +62,8 @@ class CommController extends Controller
             ]
         ]);
 
-        Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', $email), $code, 300);
+        $codeKey = $isPasswordReset ? 'PASSWORD_RESET_EMAIL_CODE' : 'EMAIL_VERIFY_CODE';
+        Cache::put(CacheKey::get($codeKey, $email), $code, 300);
         Cache::put(CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $email), time(), 60);
         return $this->success(true);
     }

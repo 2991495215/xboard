@@ -6,6 +6,7 @@ use App\Http\Controllers\V1\Passport\CommController;
 use App\Http\Requests\Passport\AuthRegister;
 use App\Http\Requests\Admin\UserGenerate;
 use App\Http\Requests\Passport\CommSendEmailVerify;
+use App\Jobs\SendEmailJob;
 use App\Models\User;
 use App\Services\Auth\LoginService;
 use App\Services\Auth\MailLinkService;
@@ -197,6 +198,41 @@ class EmailIdentityTest extends TestCase
         $identity = User::normalizeEmail('José@example.com');
         $this->assertNotNull(Cache::get(CacheKey::get('EMAIL_VERIFY_CODE', $identity)));
         $this->assertNotNull(Cache::get(CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $identity)));
+    }
+
+    public function test_disposable_registration_is_blocked_but_existing_user_can_reset_password(): void
+    {
+        admin_setting(['captcha_enable' => 0, 'email_whitelist_enable' => 0, 'email_disposable_block_enable' => 1]);
+        Cache::forever('auth:disposable-email-domains', ['disposable.example' => true]);
+        Queue::fake();
+        $user = $this->createUser('existing@disposable.example');
+        $controller = app(CommController::class);
+        $send = fn (string $email, string $reset) => $controller->sendEmailVerify(
+            CommSendEmailVerify::create('/api/v1/passport/comm/sendEmailVerify', 'POST', [
+                'email' => $email,
+                'isForgetPassword' => $reset,
+            ])
+        );
+
+        $this->assertSame(400, $send($user->email, 'false')->getStatusCode());
+        $this->assertSame(400, $send('new@disposable.example', 'false')->getStatusCode());
+        $this->assertSame(400, $send('new@disposable.example', 'true')->getStatusCode());
+        Queue::assertNothingPushed();
+
+        $this->assertSame(200, $send($user->email, 'true')->getStatusCode());
+        Queue::assertPushed(SendEmailJob::class, 1);
+        $this->assertNull(Cache::get(CacheKey::get('EMAIL_VERIFY_CODE', $user->email)));
+        $resetKey = CacheKey::get('PASSWORD_RESET_EMAIL_CODE', $user->email);
+        $code = Cache::get($resetKey);
+        $this->assertNotNull($code);
+        [$success] = app(LoginService::class)->resetPassword($user->email, (string) $code, 'new-password');
+        $this->assertTrue($success);
+        $this->assertTrue(Hash::check('new-password', $user->fresh()->password));
+        $this->assertNull(Cache::get($resetKey));
+
+        $this->assertSame(200, $send('new@example.com', 'false')->getStatusCode());
+        $this->assertNotNull(Cache::get(CacheKey::get('EMAIL_VERIFY_CODE', 'new@example.com')));
+        Queue::assertPushed(SendEmailJob::class, 2);
     }
 
     public function test_migration_normalizes_existing_email_values(): void
