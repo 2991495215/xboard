@@ -1,6 +1,6 @@
 # s3 部署对应关系
 
-线上基础镜像来自本仓库的 `trent30` 分支。s3 原有源码目录的 Git remote 指向
+后端镜像由本仓库的 `main` 分支发布；s3 运行的版本由其部署配置决定。s3 原有源码目录的 Git remote 指向
 `cedar2025/Xboard`，不能通过该目录的 `git pull` 获取本仓库改动。
 
 `compose.s3.sample.yaml` 保存现有服务结构，复制为 `compose.yaml` 前需要：

@@ -45,8 +45,8 @@ WORKDIR /www
 COPY .docker /
 
 ARG CACHEBUST=1
-ARG REPO_URL=https://github.com/2991495215/trent30-xboard
-ARG BRANCH_NAME=trent30
+ARG REPO_URL=https://github.com/2991495215/xboard
+ARG BRANCH_NAME=main
 
 COPY . .
 

@@ -4,7 +4,7 @@ This fork carries the production customizations used by `sub.zinc.run`.
 
 ## Branch policy
 
-- `trent30` is the production branch.
+- `main` is the default source branch and publishes the stable image.
 - `upstream` points to `https://github.com/cedar2025/Xboard`.
 - The branch started from upstream commit `8e4864b4c7f6240e3ef08ecd7b59447e5d9dd363`, matching the image that was running when the fork was created.
 - Upstream upgrades are merged deliberately and deployed only after image and endpoint verification.
@@ -20,8 +20,8 @@ This fork carries the production customizations used by `sub.zinc.run`.
 
 GitHub Actions publishes:
 
-- `ghcr.io/2991495215/trent30-xboard:stable`
-- `ghcr.io/2991495215/trent30-xboard:trent30`
+- `ghcr.io/2991495215/xboard:stable`
+- `ghcr.io/2991495215/xboard:main`
 - immutable `sha-<commit>` tags
 
 Production should use the immutable SHA tag. `latest` is intentionally not published.
@@ -30,7 +30,7 @@ Production should use the immutable SHA tag. `latest` is intentionally not publi
 
 ```bash
 git fetch upstream
-git switch trent30
+git switch main
 git merge --no-ff upstream/master
 ```
 

@@ -2,7 +2,7 @@ name: Docker Build and Publish
 
 on:
   push:
-    branches: ["trent30"]
+    branches: ["main"]
   workflow_dispatch:
 
 env:
@@ -84,7 +84,7 @@ jobs:
           tags: |
             type=ref,event=branch
             type=sha,format=short,prefix=sha-,enable=true
-            type=raw,value=stable,enable=${{ github.ref == 'refs/heads/trent30' }}
+            type=raw,value=stable,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.get_version.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
