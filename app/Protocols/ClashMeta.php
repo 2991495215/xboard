@@ -196,17 +196,24 @@ class ClashMeta extends AbstractProtocol
             }
         }
 
-        // Reuse first available node for the manual-selection hint, so clients can test it normally.
-        foreach ($config['proxies'] as $key => $configuredProxy) {
-            if (($configuredProxy['name'] ?? null) !== '💡建议手动选择节点，保证 IP 稳定' || !isset($proxy[0])) {
-                continue;
+        $config['proxies'] = array_merge($config['proxies'] ?? [], $proxy);
+        $hintTarget = null;
+        foreach ($proxy as $entry) {
+            if (preg_match('/美国S03(?=｜|$)/u', $entry['name'])) {
+                $hintTarget = $entry;
+                break;
             }
-            $manualProxy = $proxy[0];
-            $manualProxy['name'] = $configuredProxy['name'];
-            $config['proxies'][$key] = $manualProxy;
-            break;
         }
-        $config['proxies'] = array_merge($config['proxies'] ? $config['proxies'] : [], $proxy);
+        $hints = [];
+        foreach ($config['proxies'] as $key => $entry) {
+            $name = $entry['name'];
+            if (preg_match('/^(?:\[[^\]]+\]\s*)?(?:剩余流量：|套餐到期：|距离下次重置剩余：|过滤掉\d+条线路|💡建议手动选择节点，保证 IP 稳定)/u', $name)) {
+                $hints[] = $name;
+                $config['proxies'][$key] = $hintTarget !== null && preg_match('/^(?:\[[^\]]+\]\s*)?(?:剩余流量：|套餐到期：|💡建议手动选择节点，保证 IP 稳定)/u', $name)
+                    ? array_replace($hintTarget, ['name' => $name])
+                    : ['name' => $name, 'type' => 'reject'];
+            }
+        }
         foreach ($config['proxy-groups'] as $k => $v) {
             if (!is_array($config['proxy-groups'][$k]['proxies']))
                 $config['proxy-groups'][$k]['proxies'] = [];
@@ -228,10 +235,12 @@ class ClashMeta extends AbstractProtocol
                 continue;
             $config['proxy-groups'][$k]['proxies'] = array_merge($config['proxy-groups'][$k]['proxies'], $proxies);
         }
-        $config['proxy-groups'] = array_filter($config['proxy-groups'], function ($group) {
-            return $group['proxies'];
-        });
-        $config['proxy-groups'] = array_values($config['proxy-groups']);
+        $config['proxy-groups'] = array_values(array_filter(array_map(function ($group) use ($hints) {
+            if ($group['name'] !== '🚀节点选择' || $group['type'] !== 'select') {
+                $group['proxies'] = array_values(array_diff($group['proxies'], $hints));
+            }
+            return $group;
+        }, $config['proxy-groups']), fn ($group) => $group['proxies']));
         $config = $this->buildRules($config);
 
         $yaml = Yaml::dump($config, 2, 4, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE);

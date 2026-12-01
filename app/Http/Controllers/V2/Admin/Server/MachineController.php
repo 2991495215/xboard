@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Models\ServerMachine;
 use App\Models\ServerMachineLoadHistory;
+use App\Models\StatServer;
 use App\Services\NodeSyncService;
 use Illuminate\Http\Request;
 
@@ -28,6 +29,8 @@ class MachineController extends Controller
                     'is_active' => $machine->is_active,
                     'last_seen_at' => $machine->last_seen_at,
                     'load_status' => $machine->load_status,
+                    'traffic_settings' => $machine->trafficSettings(),
+                    'traffic_quota' => $machine->trafficQuota(),
                     'servers_count' => $machine->servers_count,
                     'created_at' => $machine->created_at,
                     'updated_at' => $machine->updated_at,
@@ -47,11 +50,20 @@ class MachineController extends Controller
             'name' => 'required|string|max:255',
             'notes' => 'nullable|string',
             'is_active' => 'nullable|boolean',
+            'traffic_settings' => 'sometimes|array:limit_gib,reset_day,reset_time,warning_percent,mode',
+            'traffic_settings.limit_gib' => 'required_with:traffic_settings|numeric|min:0|max:8000000',
+            'traffic_settings.reset_day' => 'required_with:traffic_settings|integer|min:0|max:31',
+            'traffic_settings.reset_time' => 'required_with:traffic_settings|date_format:H:i',
+            'traffic_settings.warning_percent' => 'required_with:traffic_settings|integer|min:0|max:100',
+            'traffic_settings.mode' => 'required_with:traffic_settings|in:total,ul,dl,max',
         ]);
 
         if (!empty($params['id'])) {
             $machine = ServerMachine::find($params['id']);
             $update = ['name' => $params['name']];
+            if (isset($params['traffic_settings'])) {
+                $update['traffic_settings'] = $params['traffic_settings'];
+            }
             if (array_key_exists('notes', $params)) {
                 $update['notes'] = $params['notes'];
             }
@@ -66,6 +78,7 @@ class MachineController extends Controller
             'name' => $params['name'],
             'notes' => $params['notes'] ?? null,
             'is_active' => $params['is_active'] ?? true,
+            'traffic_settings' => $params['traffic_settings'] ?? null,
             'token' => ServerMachine::generateToken(),
         ]);
 
@@ -156,6 +169,19 @@ class MachineController extends Controller
         $nodes = Server::where('machine_id', $params['machine_id'])
             ->orderBy('sort')
             ->get(['id', 'name', 'type', 'host', 'port', 'show', 'enabled', 'sort']);
+
+        $month = now()->startOfMonth();
+        $traffic = StatServer::whereIn('server_id', $nodes->modelKeys())
+            ->where('record_type', 'd')
+            ->where('record_at', '>=', $month->timestamp)
+            ->where('record_at', '<', $month->copy()->addMonth()->timestamp)
+            ->groupBy('server_id')
+            ->selectRaw('server_id, SUM(u + d) AS used_bytes')
+            ->pluck('used_bytes', 'server_id');
+
+        foreach ($nodes as $node) {
+            $node->setAttribute('month_used_bytes', isset($traffic[$node->id]) ? (int) $traffic[$node->id] : null);
+        }
 
         return $this->success($nodes);
     }

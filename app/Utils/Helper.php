@@ -152,24 +152,24 @@ class Helper
 
     public static function getSubscribeUrl(string $token, $subscribeUrl = null)
     {
+        return self::getSubscribeUrls($token, $subscribeUrl)[0];
+    }
+
+    public static function getSubscribeUrls(string $token, $subscribeUrl = null): array
+    {
         $path = route('client.subscribe', ['token' => $token], false);
-        
-        if ($subscribeUrl) {
-            $finalUrl = rtrim($subscribeUrl, '/') . $path;
-            return HookManager::filter('subscribe.url', $finalUrl);
+        $bases = $subscribeUrl ? [$subscribeUrl] : array_filter(
+            array_map('trim', explode(',', (string) admin_setting('subscribe_url', ''))),
+            static fn ($base) => $base !== ''
+        );
+        if (!$bases) {
+            return [HookManager::filter('subscribe.url', url($path))];
         }
-        
-        $urlString = (string)admin_setting('subscribe_url', '');
-        $subscribeUrlList = $urlString ? explode(',', $urlString) : [];
-        
-        if (empty($subscribeUrlList)) {
-            return HookManager::filter('subscribe.url', url($path));
-        }
-        
-        $selectedUrl = self::replaceByPattern(Arr::random($subscribeUrlList));
-        $finalUrl = rtrim($selectedUrl, '/') . $path;
-        
-        return HookManager::filter('subscribe.url', $finalUrl);
+        $links = array_map(static function ($base) use ($path, $subscribeUrl) {
+            $base = $subscribeUrl ? $base : self::replaceByPattern($base);
+            return HookManager::filter('subscribe.url', rtrim($base, '/') . $path);
+        }, array_unique($bases));
+        return array_values(array_unique($links));
     }
 
     public static function randomPort($range): int {

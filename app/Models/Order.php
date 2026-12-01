@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -46,12 +47,45 @@ class Order extends Model
     protected $table = 'v2_order';
     protected $dateFormat = 'U';
     protected $guarded = ['id'];
+    protected $hidden = ['checkout_started_at', 'checkout_amount', 'checkout_currency'];
     protected $casts = [
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',
         'surplus_order_ids' => 'array',
-        'handling_amount' => 'integer'
+        'handling_amount' => 'integer',
+        'checkout_amount' => 'integer',
+        'checkout_started_at' => 'integer',
     ];
+
+    public const CHECKOUT_LIFETIME = 1800;
+    public const CHECKOUT_MIN_LIFETIME = 300; // Minimum invoice lifetime required by Cryptomus.
+    public const PAYMENT_CHANNEL_HOLD = 7200;
+    public const CHECKOUT_PROTECTION_MIN = 0;
+    public const CHECKOUT_PROTECTION_MAX = 1440;
+    public const CHECKOUT_PROTECTION_DEFAULT = 60;
+
+    public static function checkoutProtectionMinutes(): int
+    {
+        return (int) admin_setting('checkout_protection_minutes', self::CHECKOUT_PROTECTION_DEFAULT);
+    }
+
+    public function checkoutHoldRemaining(): int
+    {
+        if (!$this->checkout_started_at || $this->status !== self::STATUS_PENDING) {
+            return 0;
+        }
+
+        $hold = self::checkoutProtectionMinutes() * 60;
+
+        return max(0, $this->checkout_started_at + $hold - time());
+    }
+
+    public function scopeSumLedgerTotal(Builder $query): int
+    {
+        return (int) $query->toBase()->selectRaw(
+            "COALESCE(SUM(CASE WHEN ledger_currency = 'CNY' THEN ROUND(total_amount * 22.0 / 147, 0) ELSE total_amount END), 0) AS ledger_total"
+        )->value('ledger_total');
+    }
 
     const STATUS_PENDING = 0; // 待支付
     const STATUS_PROCESSING = 1; // 开通中

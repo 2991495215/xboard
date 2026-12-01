@@ -7,6 +7,9 @@ use App\Http\Controllers\V1\Guest\PlanController;
 use App\Http\Controllers\V1\Guest\ServerController;
 use App\Http\Controllers\V1\Guest\TelegramController;
 use App\Http\Controllers\V1\User\KnowledgeController;
+use App\Http\Controllers\V1\Passport\AuthController;
+use App\Http\Requests\Passport\AuthLogin;
+use App\Services\CaptchaService;
 use Illuminate\Contracts\Routing\Registrar;
 
 class GuestRoute
@@ -16,6 +19,20 @@ class GuestRoute
         $router->group([
             'prefix' => 'guest'
         ], function ($router) {
+            $router->post('/auth/login', static function (AuthLogin $request, CaptchaService $captcha, AuthController $auth) {
+                $token = $request->input('turnstile_token');
+                if (!is_string($token) || $token === '' || strlen($token) > 2048) {
+                    return response()->json(['message' => __('Invalid code is incorrect')], 400);
+                }
+                if (!(int) admin_setting('captcha_enable', 0) || admin_setting('captcha_type') !== 'turnstile') {
+                    return response()->json(['message' => __('Invalid captcha type')], 503);
+                }
+                [$valid, $error] = $captcha->verify($request);
+                if (!$valid) {
+                    return response()->json(['message' => $error[1]], $error[0]);
+                }
+                return $auth->login($request);
+            });
             // Plan
             $router->get('/plan/fetch', [PlanController::class, 'fetch']);
             // Public browsing

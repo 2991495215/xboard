@@ -8,6 +8,7 @@ use App\Models\ServerMachineLoadHistory;
 use App\Services\ServerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * machine controller
@@ -52,6 +53,8 @@ class MachineController extends Controller
             'disk.used' => 'nullable|integer|min:0',
             'net.in_speed' => 'nullable|numeric|min:0',
             'net.out_speed' => 'nullable|numeric|min:0',
+            'net.rx_bytes' => 'required_with:net.tx_bytes|nullable|integer|min:0|max:9007199254740991',
+            'net.tx_bytes' => 'required_with:net.rx_bytes|nullable|integer|min:0|max:9007199254740991',
         ]);
 
         $machine = $this->authenticateMachine($request);
@@ -84,10 +87,15 @@ class MachineController extends Controller
             ];
         }
 
-        $machine->forceFill([
-            'load_status' => $loadStatus,
-            'last_seen_at' => $recordedAt,
-        ])->save();
+        if (!$request->filled('net.rx_bytes') || !$request->filled('net.tx_bytes')) {
+            $machine->forceFill(['load_status' => $loadStatus, 'last_seen_at' => $recordedAt])->save();
+        } else {
+            DB::transaction(function () use ($machine, $request, $loadStatus, $recordedAt) {
+                $current = ServerMachine::lockForUpdate()->findOrFail($machine->id);
+                $current->recordTraffic((int) $request->input('net.rx_bytes'), (int) $request->input('net.tx_bytes'), $recordedAt);
+                $current->forceFill(['load_status' => $loadStatus, 'last_seen_at' => $recordedAt])->save();
+            }, 3);
+        }
 
         $historyData = [
             'machine_id' => $machine->id,

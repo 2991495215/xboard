@@ -4,6 +4,7 @@ namespace App\Http\Controllers\V1\Guest;
 
 use App\Http\Controllers\Controller;
 use App\Models\Server;
+use App\Models\ServerMachine;
 use App\Services\OnlineUserService;
 use Illuminate\Http\Request;
 
@@ -24,9 +25,15 @@ class ServerController extends Controller
                 $server->rate = $server->getCurrentRate();
             });
 
+        $trafficStatuses = ServerMachine::whereIn('id', $servers->pluck('machine_id')->filter()->unique()->values())
+            ->get()->mapWithKeys(fn ($machine) => [$machine->id => $machine->trafficQuota()['status']]);
+
         $onlineTotal = (new OnlineUserService())->count();
         $eTag = sha1(json_encode([
-            'servers' => $servers->pluck('cache_key'),
+            'servers' => $servers->map(fn ($server) => [
+                $server->cache_key,
+                $trafficStatuses->get($server->machine_id ?? 0),
+            ]),
             'online_total' => $onlineTotal,
         ]));
         if (str_contains($request->header('If-None-Match', ''), $eTag)) {
@@ -41,6 +48,7 @@ class ServerController extends Controller
             'rate' => $server->rate,
             'tags' => $server->tags,
             'is_online' => $server->is_online,
+            'traffic_status' => $trafficStatuses->get($server->machine_id ?? 0),
             'last_check_at' => $server->last_check_at,
         ]);
 

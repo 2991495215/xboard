@@ -4,7 +4,10 @@ namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
+use App\Models\Order;
 use App\Models\SubscribeTemplate;
+use App\Models\Setting;
+use App\Support\PricingCurrency;
 use App\Services\MailService;
 use App\Services\TelegramService;
 use App\Services\ThemeService;
@@ -129,14 +132,16 @@ class ConfigController extends Controller
                 'try_out_plan_id' => (int) admin_setting('try_out_plan_id', 0),
                 'try_out_hour' => (int) admin_setting('try_out_hour', 1),
                 'tos_url' => admin_setting('tos_url'),
-                'currency' => admin_setting('currency', 'CNY'),
-                'currency_symbol' => admin_setting('currency_symbol', '¥'),
+                'currency' => PricingCurrency::BASE,
+                'currency_symbol' => PricingCurrency::SYMBOLS[PricingCurrency::BASE],
+                'pricing_currency' => PricingCurrency::storefront(),
                 'ticket_must_wait_reply' => (bool) admin_setting('ticket_must_wait_reply', 0),
             ],
             'subscribe' => [
                 'plan_change_enable' => (bool) admin_setting('plan_change_enable', 1),
                 'reset_traffic_method' => (int) admin_setting('reset_traffic_method', 0),
                 'surplus_enable' => (bool) admin_setting('surplus_enable', 1),
+                'checkout_protection_minutes' => Order::checkoutProtectionMinutes(),
                 'new_order_event_id' => (int) admin_setting('new_order_event_id', 0),
                 'renew_order_event_id' => (int) admin_setting('renew_order_event_id', 0),
                 'change_order_event_id' => (int) admin_setting('change_order_event_id', 0),
@@ -250,6 +255,10 @@ class ConfigController extends Controller
         ];
 
         foreach ($data as $k => $v) {
+            if ($k === 'pricing_currency') {
+                Setting::where('name', PricingCurrency::SETTING)->sole()->update(['value' => $v]);
+                continue;
+            }
             if (isset($templateKeys[$k])) {
                 SubscribeTemplate::setContent($templateKeys[$k], $v);
                 continue;

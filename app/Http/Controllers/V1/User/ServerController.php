@@ -4,9 +4,9 @@ namespace App\Http\Controllers\V1\User;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\NodeResource;
-use App\Models\Server;
 use App\Models\ServerMachine;
 use App\Models\ServerMachineLoadHistory;
+use App\Models\StatServer;
 use App\Models\User;
 use App\Services\OnlineUserService;
 use App\Services\ServerService;
@@ -23,22 +23,29 @@ class ServerController extends Controller
         if ($userService->isAvailable($user)) {
             $servers = ServerService::getAvailableServers($user);
         }
+        $quotas = ServerMachine::whereIn('id', array_unique(array_column($servers, 'machine_id')))
+            ->get()->mapWithKeys(fn ($machine) => [$machine->id => $machine->trafficQuota()]);
+        foreach ($servers as &$server) {
+            $server['traffic_status'] = $quotas->get($server['machine_id'] ?? 0)['status'] ?? null;
+        }
+        unset($server);
         $onlineTotal = (new OnlineUserService())->count();
         $eTag = sha1(json_encode([
             'servers' => array_map(static fn ($server) => [
                 'cache_key' => $server['cache_key'] ?? null,
                 'machine_id' => $server['machine_id'] ?? null,
+                'traffic_status' => $server['traffic_status'],
             ], $servers),
             'online_total' => $onlineTotal,
         ]));
         if (strpos($request->header('If-None-Match', ''), $eTag) !== false ) {
-            return response(null,304);
+            return response(null, 304)->header('Cache-Control', 'private, no-store');
         }
         $data = NodeResource::collection($servers);
         return response([
             'online_total' => $onlineTotal,
             'data' => $data
-        ])->header('ETag', "\"{$eTag}\"");
+        ])->header('Cache-Control', 'private, no-store')->header('ETag', "\"{$eTag}\"");
     }
 
     public function machine(Request $request)
@@ -49,19 +56,31 @@ class ServerController extends Controller
             'range_hours' => 'nullable|integer|min:1|max:24',
         ]);
 
-        $server = Server::find($params['node_id']);
-        if (!$server || empty($server->machine_id)) {
+        $user = $request->user();
+        $servers = (new UserService())->isAvailable($user)
+            ? collect(ServerService::getAvailableServers($user))
+            : collect();
+        $server = $servers->firstWhere('id', (int) $params['node_id']);
+        if (!$server) {
             return response(['data' => null]);
         }
 
-        $userGroup = (string) $request->user()->group_id;
-        if (!in_array($userGroup, array_map('strval', $server->group_ids ?? []), true)) {
-            return response(['data' => null]);
+        $month = now()->startOfMonth();
+        $monthlyTraffic = StatServer::where('record_type', 'd')
+            ->where('record_at', '>=', $month->timestamp)
+            ->where('record_at', '<', $month->copy()->addMonth()->timestamp);
+        $nodeTraffic = (clone $monthlyTraffic)->where('server_id', $server['id'])
+            ->selectRaw('SUM(u + d) as value')->first()->value;
+        $nodeTraffic = ['used_bytes' => $nodeTraffic === null ? null : (int) $nodeTraffic];
+        $machine = empty($server['machine_id']) ? null : ServerMachine::find($server['machine_id']);
+        if (!$machine) {
+            return response(['data' => ['machine' => null, 'node_traffic' => $nodeTraffic]])
+                ->header('Cache-Control', 'private, no-store');
         }
 
-        $machine = ServerMachine::find($server->machine_id);
-        $relatedNodes = collect(ServerService::getAvailableServers($request->user()))
-            ->filter(static fn ($item) => (int) ($item['machine_id'] ?? 0) === (int) $server->machine_id)
+        $quota = $machine->trafficQuota();
+        $relatedNodes = $servers
+            ->filter(static fn ($item) => (int) ($item['machine_id'] ?? 0) === (int) $machine->id)
             ->map(static fn ($item) => [
                 'id' => $item['id'],
                 'machine_id' => $item['machine_id'] ?? null,
@@ -69,11 +88,12 @@ class ServerController extends Controller
                 'type' => $item['type'],
                 'rate' => $item['rate'],
                 'is_online' => $item['is_online'],
+                'traffic_status' => $quota['status'] ?? null,
                 'online' => $item['online'] ?? null,
             ])
             ->values();
         $query = ServerMachineLoadHistory::query()
-            ->where('machine_id', $server->machine_id);
+            ->where('machine_id', $machine->id);
 
         if (!empty($params['range_hours'])) {
             $query->where('recorded_at', '>=', now()->subHours((int) $params['range_hours'])->timestamp);
@@ -97,16 +117,18 @@ class ServerController extends Controller
 
         return response([
             'data' => [
-                'machine' => $machine ? [
+                'node_traffic' => $nodeTraffic,
+                'machine' => [
                     'id' => $machine->id,
                     'name' => $machine->name,
                     'is_active' => (bool) $machine->is_active,
                     'last_seen_at' => $machine->last_seen_at,
                     'load_status' => $machine->load_status,
-                ] : null,
+                    'traffic_quota' => $quota,
+                ],
                 'history' => $history,
                 'related_nodes' => $relatedNodes,
             ],
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 }

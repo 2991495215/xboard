@@ -23,6 +23,7 @@ class NodeResource extends JsonResource
             'rate' => $this['rate'],
             'tags' => $this['tags'],
             'is_online' => $this['is_online'],
+            'traffic_status' => $this['traffic_status'] ?? null,
             'cache_key' => $this['cache_key'],
             'last_check_at' => $this['last_check_at']
         ];

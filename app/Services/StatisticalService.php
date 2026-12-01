@@ -58,7 +58,7 @@ class StatisticalService
             ->count();
         $data['order_total'] = Order::where('created_at', '>=', $startAt)
             ->where('created_at', '<', $endAt)
-            ->sum('total_amount');
+            ->sumLedgerTotal();
         $data['paid_count'] = Order::where('paid_at', '>=', $startAt)
             ->where('paid_at', '<', $endAt)
             ->whereNotIn('status', [0, 2])
@@ -66,7 +66,7 @@ class StatisticalService
         $data['paid_total'] = Order::where('paid_at', '>=', $startAt)
             ->where('paid_at', '<', $endAt)
             ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
+            ->sumLedgerTotal();
         $commissionLogBuilder = CommissionLog::where('created_at', '>=', $startAt)
             ->where('created_at', '<', $endAt);
         $data['commission_count'] = $commissionLogBuilder->count();

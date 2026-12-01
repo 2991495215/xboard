@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Exceptions\ApiException;
 use App\Models\Payment;
+use App\Models\Order;
+use App\Support\PricingCurrency;
 use App\Services\Plugin\PluginManager;
 use App\Services\Plugin\HookManager;
 
@@ -68,31 +70,75 @@ class PaymentService
         throw new ApiException('payment method is unavailable');
     }
 
+    public static function settlementCurrency(Payment $payment): ?string
+    {
+        if (!in_array($payment->payment, ['Waffo', 'Cryptomus'], true)) {
+            return null;
+        }
+        $currency = strtoupper(trim((string) ($payment->config['currency'] ?? '')));
+        return isset(PricingCurrency::SYMBOLS[$currency]) ? $currency : null;
+    }
+
+    public static function snapshot(Order $order, Payment $payment): array
+    {
+        $currency = self::settlementCurrency($payment);
+        if ($currency === null) {
+            throw new ApiException('Payment currency is not supported.');
+        }
+        $fee = max(0, (int) round($order->total_amount * $payment->handling_fee_percent / 100) + (int) $payment->handling_fee_fixed);
+        return [
+            'handling_amount' => $fee,
+            'checkout_currency' => $currency,
+            'checkout_amount' => PricingCurrency::convert($order->total_amount + $fee, $order->ledger_currency, $currency),
+        ];
+    }
+
+    public static function matchesCheckout(Order $order, int $paymentId, string $currency, int $cents): bool
+    {
+        return $order->checkout_started_at !== null && $cents > 0
+            && (int) $order->payment_id === $paymentId
+            && $order->checkout_currency === $currency && $order->checkout_amount === $cents;
+    }
+
+    public function paymentId(): int
+    {
+        return (int) $this->config['id'];
+    }
+
     public function notify($params)
     {
         // Forms may preview another plugin; callbacks must use the configured verifier.
         if ($this->configuredMethod !== $this->method) {
             throw new ApiException('payment method mismatch');
         }
-        if (!$this->config['enable'])
-            throw new ApiException('gate is not enable');
         return $this->payment->notify($params);
     }
 
     public function pay($order)
     {
         // custom notify domain name
-        $notifyUrl = url("/api/v1/guest/payment/notify/{$this->method}/{$this->config['uuid']}");
+        $baseUrl = rtrim((string) admin_setting('app_url'), '/');
+        if (!str_starts_with($baseUrl, 'https://') || !parse_url($baseUrl, PHP_URL_HOST)) {
+            throw new ApiException('Configure an HTTPS site URL before enabling payment.');
+        }
+        $notifyUrl = $baseUrl . "/api/v1/guest/payment/notify/{$this->method}/{$this->config['uuid']}";
         if ($this->config['notify_domain']) {
             $parseUrl = parse_url($notifyUrl);
             $notifyUrl = $this->config['notify_domain'] . $parseUrl['path'];
         }
 
+        $remaining = $order['checkout_started_at'] + Order::CHECKOUT_LIFETIME - time();
+        if ($remaining <= 0) {
+            throw new ApiException(__('The payment link has expired. If you already paid, contact support.'), 409);
+        }
+
         return $this->payment->pay([
             'notify_url' => $notifyUrl,
-            'return_url' => source_base_url('/#/payment?trade_no=' . $order['trade_no']),
+            'return_url' => $baseUrl . '/#/payment?trade_no=' . rawurlencode($order['trade_no']),
             'trade_no' => $order['trade_no'],
             'total_amount' => $order['total_amount'],
+            'currency' => $order['currency'],
+            'lifetime' => max(Order::CHECKOUT_MIN_LIFETIME, $remaining),
             'user_id' => $order['user_id'],
             'stripe_token' => $order['stripe_token']
         ]);

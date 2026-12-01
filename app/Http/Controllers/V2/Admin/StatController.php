@@ -56,7 +56,7 @@ class StatController extends Controller
                 'month_income' => Order::where('created_at', '>=', strtotime(date('Y-m-1')))
                     ->where('created_at', '<', time())
                     ->whereNotIn('status', [0, 2])
-                    ->sum('total_amount'),
+                    ->sumLedgerTotal(),
                 'month_register_total' => User::where('created_at', '>=', strtotime(date('Y-m-1')))
                     ->where('created_at', '<', time())
                     ->count(),
@@ -70,11 +70,11 @@ class StatController extends Controller
                 'day_income' => Order::where('created_at', '>=', strtotime(date('Y-m-d')))
                     ->where('created_at', '<', time())
                     ->whereNotIn('status', [0, 2])
-                    ->sum('total_amount'),
+                    ->sumLedgerTotal(),
                 'last_month_income' => Order::where('created_at', '>=', strtotime('-1 month', strtotime(date('Y-m-1'))))
                     ->where('created_at', '<', strtotime(date('Y-m-1')))
                     ->whereNotIn('status', [0, 2])
-                    ->sum('total_amount'),
+                    ->sumLedgerTotal(),
                 'commission_month_payout' => CommissionLog::where('created_at', '>=', strtotime(date('Y-m-1')))
                     ->where('created_at', '<', time())
                     ->sum('get_amount'),
@@ -296,25 +296,25 @@ class StatController extends Controller
         $todayIncome = Order::where('created_at', '>=', $todayStart)
             ->where('created_at', '<', time())
             ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
+            ->sumLedgerTotal();
 
         // Yesterday's income for day growth calculation
         $yesterdayIncome = Order::where('created_at', '>=', $yesterdayStart)
             ->where('created_at', '<', $todayStart)
             ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
+            ->sumLedgerTotal();
 
         // Current month income
         $currentMonthIncome = Order::where('created_at', '>=', $currentMonthStart)
             ->where('created_at', '<', time())
             ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
+            ->sumLedgerTotal();
 
         // Last month income
         $lastMonthIncome = Order::where('created_at', '>=', $lastMonthStart)
             ->where('created_at', '<', $currentMonthStart)
             ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
+            ->sumLedgerTotal();
 
         // Last month commission payout
         $lastMonthCommissionPayout = CommissionLog::where('created_at', '>=', $lastMonthStart)
@@ -344,7 +344,7 @@ class StatController extends Controller
         $twoMonthsAgoIncome = Order::where('created_at', '>=', $twoMonthsAgoStart)
             ->where('created_at', '<', $lastMonthStart)
             ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
+            ->sumLedgerTotal();
 
         // Previous month commission for growth calculation
         $twoMonthsAgoCommission = CommissionLog::where('created_at', '>=', $twoMonthsAgoStart)

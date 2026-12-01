@@ -29,6 +29,16 @@ class Shadowrocket extends AbstractProtocol
         ],
     ];
 
+    protected function filterServersByVersion()
+    {
+        // Shadowrocket can send an app version instead of a build number.
+        if ($this->clientVersion !== null && str_contains($this->clientVersion, '.')) {
+            $this->protocolRequirements['shadowrocket'][Server::TYPE_HYSTERIA]['protocol_settings.version'][2] = '2.2.35';
+        }
+
+        return parent::filterServersByVersion();
+    }
+
     public function handle()
     {
         $servers = $this->servers;
@@ -404,7 +414,9 @@ class Shadowrocket extends AbstractProtocol
                 $query = http_build_query($params);
                 $addr = Helper::wrapIPv6($server['host']);
 
-                $uri = "hysteria2://{$password}@{$addr}:{$server['port']}?{$query}#{$server['name']}";
+                $password = rawurlencode($password);
+                $name = rawurlencode($server['name']);
+                $uri = "hysteria2://{$password}@{$addr}:{$server['port']}?{$query}#{$name}";
                 $uri .= "\r\n";
                 break;
         }

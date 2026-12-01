@@ -4,6 +4,8 @@ namespace Plugin\Cryptomus;
 
 use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
+use App\Models\Order;
+use App\Services\PaymentService;
 use App\Services\Plugin\AbstractPlugin;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
@@ -51,7 +53,7 @@ class Plugin extends AbstractPlugin implements PaymentInterface
                 'type' => 'string',
                 'required' => true,
                 'default' => 'CNY',
-                'description' => '锌元素当前使用 CNY',
+                'description' => '该渠道实际收款币种：USD 或 CNY',
             ],
             'lifetime' => [
                 'label' => '订单有效期（秒）',
@@ -67,12 +69,12 @@ class Plugin extends AbstractPlugin implements PaymentInterface
     {
         $payload = [
             'amount' => number_format($order['total_amount'] / 100, 2, '.', ''),
-            'currency' => strtoupper(trim((string) $this->getConfig('currency', 'CNY'))),
+            'currency' => $order['currency'],
             'order_id' => (string) $order['trade_no'],
             'url_callback' => (string) $order['notify_url'],
             'url_return' => (string) $order['return_url'],
             'url_success' => (string) $order['return_url'],
-            'lifetime' => $this->getLifetime(),
+            'lifetime' => min($order['lifetime'], $this->getLifetime()),
             'is_payment_multiple' => false,
         ];
 
@@ -113,7 +115,15 @@ class Plugin extends AbstractPlugin implements PaymentInterface
 
         $tradeNo = (string) ($data['order_id'] ?? '');
         $callbackNo = (string) ($data['uuid'] ?? $data['txid'] ?? '');
-        if ($tradeNo === '' || $callbackNo === '') {
+        $amount = $data['amount'] ?? null;
+        $currency = $data['currency'] ?? null;
+        if ($tradeNo === '' || $callbackNo === '' || !is_string($currency) || !is_string($amount)
+            || !preg_match('/\A(\d{1,12})(?:\.(\d{1,2})0*)?\z/', $amount, $parts)) {
+            return false;
+        }
+        $cents = (int) $parts[1] * 100 + (int) str_pad($parts[2] ?? '', 2, '0');
+        $order = Order::where('trade_no', $tradeNo)->first();
+        if (!$order || !PaymentService::matchesCheckout($order, (int) $this->getConfig('id'), $currency, $cents)) {
             return false;
         }
 

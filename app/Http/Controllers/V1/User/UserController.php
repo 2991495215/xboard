@@ -154,7 +154,9 @@ class UserController extends Controller
                 return $this->fail([400, __('Subscription plan does not exist')]);
             }
         }
-        $user['subscribe_url'] = Helper::getSubscribeUrl($user['token']);
+        $links = Helper::getSubscribeUrls($user['token']);
+        $user['subscribe_url'] = $links[0];
+        $user['subscribe_urls'] = $links;
         $userService = new UserService();
         $user['reset_day'] = $userService->getResetDay($user);
         $user = HookManager::filter('user.subscribe.response', $user);

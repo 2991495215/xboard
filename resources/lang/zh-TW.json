@@ -33,6 +33,7 @@
     "Insufficient balance": "餘額不足",
     "Failed to create order": "訂單創建失敗",
     "Order does not exist or has been paid": "訂單不存在或已支付",
+    "This order has been cancelled.": "訂單已取消。",
     "Payment method is not available": "支付方式不可用",
     "You can only cancel pending orders": "只可以取消待支付訂單",
     "Cancel failed": "取消失敗",

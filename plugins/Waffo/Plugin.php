@@ -4,6 +4,8 @@ namespace Plugin\Waffo;
 
 use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
+use App\Models\Order;
+use App\Services\PaymentService;
 use App\Services\Plugin\AbstractPlugin;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
@@ -39,11 +41,20 @@ class Plugin extends AbstractPlugin implements PaymentInterface
 
     public function pay($order): array
     {
+        $currency = $order['currency'];
+        $productId = trim((string) $this->getConfig('product_id', ''));
+        $amount = $order['total_amount'];
+        if (!in_array($currency, ['CNY', 'USD'], true) || $productId === '' || $amount < 1) {
+            throw new ApiException('Waffo 支付配置不完整');
+        }
         $response = $this->post('/checkout', [
             'trade_no' => (string) $order['trade_no'],
-            'total_amount' => (int) $order['total_amount'],
+            'total_amount' => $amount,
             'user_id' => (string) $order['user_id'],
             'return_url' => (string) $order['return_url'],
+            'product_id' => $productId,
+            'currency' => $currency,
+            'lifetime' => $order['lifetime'],
         ]);
         $url = $response['checkout_url'] ?? null;
         if (!is_string($url) || !str_starts_with($url, 'https://')) {
@@ -54,9 +65,13 @@ class Plugin extends AbstractPlugin implements PaymentInterface
 
     public function notify($params): array|bool
     {
+        $currency = strtoupper(trim((string) $this->getConfig('currency', '')));
+        $productId = trim((string) $this->getConfig('product_id', ''));
         $response = $this->post('/verify-webhook', [
             'raw_body' => (string) request()->getContent(),
             'signature' => (string) request()->header('X-Waffo-Signature', ''),
+            'product_id' => $productId,
+            'currency' => $currency,
         ]);
         if (($response['paid'] ?? false) !== true) {
             return false;
@@ -64,6 +79,12 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         $tradeNo = (string) ($response['trade_no'] ?? '');
         $callbackNo = (string) ($response['callback_no'] ?? '');
         if ($tradeNo === '' || $callbackNo === '') {
+            return false;
+        }
+        $order = Order::where('trade_no', $tradeNo)->first();
+        if (!$order || (string) $order->user_id !== (string) ($response['user_id'] ?? '') ||
+            ($response['currency'] ?? '') !== $currency || !is_int($response['amount_cents'] ?? null) ||
+            !PaymentService::matchesCheckout($order, (int) $this->getConfig('id'), $currency, $response['amount_cents'])) {
             return false;
         }
         return [

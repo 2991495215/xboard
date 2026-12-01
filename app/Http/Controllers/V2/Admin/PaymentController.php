@@ -5,6 +5,7 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use App\Models\Order;
 use App\Services\PaymentService;
 use App\Utils\Helper;
 use Illuminate\Http\Request;
@@ -47,15 +48,21 @@ class PaymentController extends Controller
         }
     }
 
+    private function updateChannel(int $id, callable $change)
+    {
+        return DB::transaction(function () use ($id, $change) {
+            $payment = Payment::lockForUpdate()->findOrFail($id);
+            if (Order::where('payment_id', $id)->where('status', Order::STATUS_PENDING)
+                ->where('checkout_started_at', '>', time() - Order::PAYMENT_CHANNEL_HOLD)->exists()) {
+                throw new ApiException(__('A payment link is still active for this method. Try again later.'), 409);
+            }
+            return $this->success($change($payment));
+        });
+    }
+
     public function show(Request $request)
     {
-        $payment = Payment::find($request->input('id'));
-        if (!$payment)
-            return $this->fail([400202, '支付方式不存在']);
-        $payment->enable = !$payment->enable;
-        if (!$payment->save())
-            return $this->fail([500, '保存失败']);
-        return $this->success(true);
+        return $this->updateChannel($request->integer('id'), fn (Payment $payment) => $payment->update(['enable' => !$payment->enable]));
     }
 
     public function save(Request $request)
@@ -79,17 +86,8 @@ class PaymentController extends Controller
             'handling_fee_fixed.integer' => '固定手续费格式有误',
             'handling_fee_percent.between' => '百分比手续费范围须在0-100之间'
         ]);
-        if ($request->input('id')) {
-            $payment = Payment::find($request->input('id'));
-            if (!$payment)
-                return $this->fail([400202, '支付方式不存在']);
-            try {
-                $payment->update($params);
-            } catch (\Exception $e) {
-                Log::error($e);
-                return $this->fail([500, '保存失败']);
-            }
-            return $this->success(true);
+        if ($request->filled('id')) {
+            return $this->updateChannel($request->integer('id'), fn (Payment $payment) => $payment->update($params));
         }
         $params['uuid'] = Helper::randomChar(8);
         if (!Payment::create($params)) {
@@ -100,12 +98,8 @@ class PaymentController extends Controller
 
     public function drop(Request $request)
     {
-        $payment = Payment::find($request->input('id'));
-        if (!$payment)
-            return $this->fail([400202, '支付方式不存在']);
-        return $this->success($payment->delete());
+        return $this->updateChannel($request->integer('id'), fn (Payment $payment) => $payment->delete());
     }
-
 
     public function sort(Request $request)
     {

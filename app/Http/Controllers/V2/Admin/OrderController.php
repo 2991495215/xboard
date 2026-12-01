@@ -151,7 +151,7 @@ class OrderController extends Controller
             return $this->fail([400, '只能对待支付的订单进行操作']);
 
         $orderService = new OrderService($order);
-        if (!$orderService->paid('manual_operation')) {
+        if (!$orderService->paid('manual_operation', manualConfirmation: true)) {
             return $this->fail([500, '更新失败']);
         }
         return $this->success(true);
@@ -168,7 +168,7 @@ class OrderController extends Controller
             return $this->fail([400, '只能对待支付的订单进行操作']);
 
         $orderService = new OrderService($order);
-        if (!$orderService->cancel()) {
+        if (!$orderService->cancel(ignoreCheckoutHold: true)) {
             return $this->fail([400, '更新失败']);
         }
         return $this->success(true);

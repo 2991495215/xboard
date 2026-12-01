@@ -10,6 +10,7 @@ use App\Models\TrafficResetLog;
 use App\Models\User;
 use App\Services\Plugin\HookManager;
 use App\Utils\Helper;
+use App\Support\PricingCurrency;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
@@ -63,6 +64,8 @@ class OrderService
         Plan $plan,
         string $period,
         ?string $couponCode = null,
+        ?string $quoteCurrency = null,
+        ?int $quoteAmount = null,
     ): Order {
         $userService = app(UserService::class);
         $planService = new PlanService($plan);
@@ -70,7 +73,7 @@ class OrderService
         $planService->validatePurchase($user, $period);
         HookManager::call('order.create.before', [$user, $plan, $period, $couponCode]);
 
-        return DB::transaction(function () use ($user, $plan, $period, $couponCode, $userService) {
+        return DB::transaction(function () use ($user, $plan, $period, $couponCode, $userService, $quoteCurrency, $quoteAmount) {
             $user = User::lockForUpdate()->find($user->id);
             if (!$user) {
                 throw new ApiException(__('The user does not exist'));
@@ -80,14 +83,24 @@ class OrderService
                 throw new ApiException(__('You have an unpaid or pending order, please try again later or cancel it'));
             }
 
+            $currency = $quoteCurrency === null ? PricingCurrency::BASE : PricingCurrency::storefront(lock: true);
+            $plan = Plan::lockForUpdate()->findOrFail($plan->id);
+            (new PlanService($plan))->validatePurchase($user, $period);
             $newPeriod = PlanService::getPeriodKey($period);
+            $amount = (int) round($plan->prices[$newPeriod] * 100);
+            if ($quoteCurrency !== null && ($quoteCurrency !== $currency
+                || $quoteAmount !== PricingCurrency::convert($amount, PricingCurrency::BASE, $currency))) {
+                throw new ApiException(__('The price has changed. Review the updated price and try again.'), 409);
+            }
 
             $order = new Order([
                 'user_id' => $user->id,
                 'plan_id' => $plan->id,
                 'period' => $newPeriod,
                 'trade_no' => Helper::generateOrderNo(),
-                'total_amount' => (int) (optional($plan->prices)[$newPeriod] * 100),
+                'total_amount' => $amount,
+                'ledger_currency' => PricingCurrency::BASE,
+                'pricing_currency' => $currency,
             ]);
 
             $orderService = new self($order);
@@ -258,6 +271,11 @@ class OrderService
             ->first();
     }
 
+    private function surplusBaseInCents(Order $order, int $amount): int
+    {
+        return PricingCurrency::convert($amount, $order->ledger_currency, PricingCurrency::BASE);
+    }
+
     private function getSurplusValue(User $user, Order $order)
     {
         if ($user->expired_at === NULL) {
@@ -271,7 +289,7 @@ class OrderService
             $nowUserTraffic = Helper::transferToGB($user->transfer_enable);
             if (!$nowUserTraffic)
                 return;
-            $paidTotalAmount = ($lastOneTimeOrder->total_amount + $lastOneTimeOrder->balance_amount);
+            $paidTotalAmount = $this->surplusBaseInCents($lastOneTimeOrder, $lastOneTimeOrder->total_amount + $lastOneTimeOrder->balance_amount);
             if (!$paidTotalAmount)
                 return;
             $trafficUnitPrice = $paidTotalAmount / $nowUserTraffic;
@@ -296,7 +314,7 @@ class OrderService
                 return;
             }
 
-            $orderAmountSum = $orders->sum(fn($item) => $item->total_amount + $item->balance_amount + $item->surplus_amount - $item->surplus_credit);
+            $orderAmountSum = $orders->sum(fn($item) => $this->surplusBaseInCents($item, $item->total_amount + $item->balance_amount + $item->surplus_amount - $item->surplus_credit));
             $orderMonthSum = $orders->sum(fn($item) => self::STR_TO_TIME[PlanService::getPeriodKey($item->period)] ?? 0);
             $firstOrderAt = $orders->min('created_at');
             $expiredAt = Carbon::createFromTimestamp($firstOrderAt)->addMonths($orderMonthSum);
@@ -323,16 +341,25 @@ class OrderService
         }
     }
 
-    public function paid(string $callbackNo)
+    public function paid(string $callbackNo, ?int $paymentId = null, bool $manualConfirmation = false)
     {
         try {
-            [$order, $shouldDispatch] = DB::transaction(function () use ($callbackNo) {
+            [$order, $shouldDispatch] = DB::transaction(function () use ($callbackNo, $paymentId, $manualConfirmation) {
                 $order = $this->lockCurrentOrder();
                 if (!$order) {
                     throw new \RuntimeException('Order not found.');
                 }
+                if ($paymentId !== null && (!$order->checkout_started_at || (int) $order->payment_id !== $paymentId
+                    || (int) $order->status === Order::STATUS_CANCELLED
+                    || ((int) $order->status !== Order::STATUS_PENDING && $order->callback_no !== $callbackNo))) {
+                    Log::warning('Payment requires reconciliation', ['order_id' => $order->id, 'payment_id' => $paymentId]);
+                    throw new \RuntimeException('Payment does not match the locked order state.');
+                }
                 if ((int) $order->status !== Order::STATUS_PENDING) {
-                    return [$order, false];
+                    return [$manualConfirmation ? null : $order, false];
+                }
+                if (!$manualConfirmation && $paymentId === null && $order->checkout_started_at) {
+                    throw new \RuntimeException('An external payment can still settle this order.');
                 }
 
                 $order->status = Order::STATUS_PROCESSING;
@@ -345,10 +372,16 @@ class OrderService
                 return [$order, true];
             });
 
+            if (!$order) {
+                return false;
+            }
             $this->order = $order;
 
             if ($shouldDispatch) {
                 OrderHandleJob::dispatchSync($order->trade_no);
+                if ($paymentId !== null) {
+                    HookManager::call('payment.notify.success', $order);
+                }
             }
         } catch (\Exception $e) {
             Log::error($e);
@@ -357,12 +390,12 @@ class OrderService
         return true;
     }
 
-    public function cancel(): bool
+    public function cancel(bool $ignoreCheckoutHold = false): bool
     {
         try {
-            $cancelledOrder = DB::transaction(function () {
+            $cancelledOrder = DB::transaction(function () use ($ignoreCheckoutHold) {
                 $order = $this->lockCurrentOrderWhenStatus(Order::STATUS_PENDING);
-                if (!$order) {
+                if (!$order || (!$ignoreCheckoutHold && $order->checkoutHoldRemaining() > 0)) {
                     return null;
                 }
 

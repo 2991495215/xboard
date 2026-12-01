@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Order;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ConfigSave extends FormRequest
@@ -28,18 +29,21 @@ class ConfigSave extends FormRequest
         'app_name' => '',
         'app_description' => '',
         'app_url' => 'nullable|url',
-        'subscribe_url' => 'nullable',
+        'subscribe_url' => 'nullable|string',
         'try_out_enable' => '',
         'try_out_plan_id' => 'integer',
         'try_out_hour' => 'numeric',
         'tos_url' => 'nullable|url',
-        'currency' => '',
-        'currency_symbol' => '',
+        'pricing_currency' => 'string|in:USD,CNY',
+        'currency' => 'string|in:USD',
+        'currency_symbol' => 'string|in:$',
         'ticket_must_wait_reply' => '',
         // subscribe
         'plan_change_enable' => '',
         'reset_traffic_method' => 'in:0,1,2,3,4',
         'surplus_enable' => '',
+        'checkout_protection_minutes' => 'sometimes|required|integer|between:'
+            . Order::CHECKOUT_PROTECTION_MIN . ',' . Order::CHECKOUT_PROTECTION_MAX,
         'new_order_event_id' => '',
         'renew_order_event_id' => '',
         'change_order_event_id' => '',

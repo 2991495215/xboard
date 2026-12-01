@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 
 use App\Models\Plan;
 use App\Services\PlanService;
+use App\Support\PricingCurrency;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -19,13 +20,16 @@ class PlanResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $currency = PricingCurrency::forQuote($request);
         return [
+            'currency' => $currency,
+            'currency_symbol' => PricingCurrency::SYMBOLS[$currency],
             'id' => $this->resource['id'],
             'group_id' => $this->resource['group_id'],
             'name' => $this->resource['name'],
             'tags' => $this->resource['tags'],
             'content' => $this->formatContent(),
-            ...$this->getPeriodPrices(),
+            ...$this->getPeriodPrices($currency),
             'capacity_limit' => $this->getFormattedCapacityLimit(),
             'transfer_enable' => $this->resource['transfer_enable'],
             'speed_limit' => $this->resource['speed_limit'],
@@ -45,14 +49,14 @@ class PlanResource extends JsonResource
      *
      * @return array<string, float|null>
      */
-    protected function getPeriodPrices(): array
+    protected function getPeriodPrices(string $currency): array
     {
         return collect(Plan::LEGACY_PERIOD_MAPPING)
-            ->mapWithKeys(function (string $newPeriod, string $legacyPeriod): array {
+            ->mapWithKeys(function (string $newPeriod, string $legacyPeriod) use ($currency): array {
                 $price = $this->resource['prices'][$newPeriod] ?? null;
                 return [
                     $legacyPeriod => $price !== null
-                        ? (float) $price * self::PRICE_MULTIPLIER
+                        ? PricingCurrency::convert((int) round($price * self::PRICE_MULTIPLIER), PricingCurrency::BASE, $currency)
                         : null
                 ];
             })

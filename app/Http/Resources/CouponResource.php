@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Models\Coupon;
 use App\Services\CouponService;
 use App\Services\PlanService;
+use App\Support\PricingCurrency;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -23,8 +24,13 @@ class CouponResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $currency = PricingCurrency::forQuote($request);
         return [
             ...$this->resource->toArray(),
+            'currency' => $currency,
+            'value' => (int) $this->type === 1
+                ? PricingCurrency::convert((int) $this->value, PricingCurrency::BASE, $currency)
+                : $this->value,
             'limit_plan_ids' => empty($this->limit_plan_ids) ? null : collect($this->limit_plan_ids)
                 ->map(fn(mixed $id): string => (string) $id)
                 ->values()

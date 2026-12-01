@@ -1,0 +1,207 @@
+<?php
+// Reapply the currency UI to the installed admin bundle without changing its original asset.
+[$script, $mode, $root] = $argv;
+$manifestPath = "$root/manifest.json";
+$manifest = json_decode(file_get_contents($manifestPath), true, flags: JSON_THROW_ON_ERROR);
+$entry = 'assets/index-CEIYH7i8.js';
+$previous = ['assets/index-zinc-admin-currency-v1.js', 'assets/index-zinc-admin-currency-v2.js', 'assets/index-zinc-admin-currency-v3.js', 'assets/index-zinc-admin-currency-v4.js', 'assets/index-zinc-admin-currency-v5.js', 'assets/index-zinc-admin-currency-v6.js', 'assets/index-zinc-admin-currency-v7.js'];
+$previous[] = 'assets/index-zinc-admin-currency-v8.js';
+$previous[] = 'assets/index-zinc-admin-subscription-domains-v1.js';
+$previous[] = 'assets/index-zinc-admin-subscription-domains-v2.js';
+$previous[] = 'assets/index-zinc-admin-subscription-links-v1.js';
+$previous[] = 'assets/index-zinc-admin-machine-quota-v1.js';
+$previous[] = 'assets/index-zinc-admin-machine-quota-v2.js';
+$previous[] = 'assets/index-zinc-admin-machine-quota-v3.js';
+$previous[] = 'assets/index-zinc-admin-machine-quota-v4.js';
+$previous[] = 'assets/index-zinc-admin-disposable-email-v1.js';
+$previous[] = 'assets/index-zinc-admin-disposable-email-v2.js';
+$patched = 'assets/index-zinc-admin-disposable-email-v3.js';
+if (!in_array($manifest['index.html']['file'] ?? '', [$entry, ...$previous, $patched], true)) {
+    if ($mode === 'startup') {
+        fwrite(STDERR, "Admin bundle changed; skipping ZINC currency UI patch.\n");
+        exit;
+    }
+    throw new RuntimeException('Admin bundle changed; review currency patch anchors.');
+}
+$js = file_get_contents("$root/$entry");
+$replace = static function (string $before, string $after, int $count = 1) use (&$js): void {
+    if (substr_count($js, $before) !== $count) {
+        throw new RuntimeException('Unexpected admin bundle anchor: ' . $before);
+    }
+    $js = str_replace($before, $after, $js);
+};
+// Render the storefront quote from USD plan prices using the same cent rounding as PricingCurrency.
+$replace('n6t=(e,t)=>', 'zincPlanPrice=(price,code)=>{const cents=Math.round(Number(price)*100);return ((code==="CNY"?Math.floor((cents*147+11)/22):cents)/100).toFixed(2)},n6t=(e,t,zincPricing)=>');
+$replace('title:t("plan.columns.price")', 'title:t("plan.columns.price")+(zincPricing?" ("+zincPricing+")":"")');
+$replace('children:[e," ¥",n[t],i]', 'children:[e," ",zincPricing==="CNY"?"¥":"$",zincPlanPrice(n[t],zincPricing),i.replace(/^元/,"")]');
+$replace('];return n?Q.jsx("div",{className:"flex flex-wrap items-center gap-2",children:i.map', '];return !zincPricing?null:n?Q.jsx("div",{className:"flex flex-wrap items-center gap-2",children:i.map');
+$replace('function l6t(){', <<<'JS'
+function zincCnyToUsd(value){
+    const cents=Math.round(Number(value)*100);
+    return Number.isSafeInteger(cents*147)&&Number(value)>=0?(Math.floor((cents*22+73)/147)/100).toFixed(2):null;
+}
+function zincPlanDefaults(plan,code){
+    if(code!=="CNY"||!plan)return {...s6t,...plan};
+    const prices=Object.fromEntries(Object.entries(plan.prices||{}).map(([period,price])=>[period,price==null||price===""?price:zincPlanPrice(price,code)]));
+    return {...s6t,...plan,prices};
+}
+function l6t({currency:zincPricing}){
+    const{isOpen}=Q3t();
+    return isOpen&&zincPricing?Q.jsx(zincPlanEditor,{code:zincPricing}):null;
+}
+function zincPlanEditor({code:zincPricing}){
+    const [zincCode]=H.useState(zincPricing),zincCurrency={code:zincCode,symbol:zincCode==="CNY"?"¥":"$"},{i18n:zincI18n}=jy(),zincZh=zincI18n.language?.startsWith("zh");
+JS);
+$replace('defaultValues:{...s6t,...n||{}},mode:"onChange"});H.useEffect(()=>{n?d.reset({...s6t,...n}):d.reset(s6t)},[n,d]);', 'defaultValues:zincPlanDefaults(n,zincCode),mode:"onChange"});H.useEffect(()=>{d.reset(zincPlanDefaults(n,zincCode))},[n,d,zincCode]);');
+$replace('o(!0),OD(e).then(({data:e})=>{e&&(gE.success(c(n?', <<<'JS'
+if(zincCode==="CNY"){
+    const prices={};
+    for(const [period,price] of Object.entries(e.prices)){
+        if(price==null||price===""){prices[period]=null;continue;}
+        const usd=zincCnyToUsd(price),quote=usd===null?null:zincPlanPrice(usd,"CNY");
+        if(quote===null||Number(quote)!==Number(price)){
+            const message=quote===null?(zincZh?"请输入有效的人民币金额":"Enter a valid CNY amount"):(zincZh?"该金额无法按固定汇率精确保存，最接近 ¥"+quote:"This price cannot be saved exactly. Nearest: ¥"+quote);
+            d.setError("prices."+period,{type:"validate",message},{shouldFocus:true});gE.error(message);return;
+        }
+        const original=n?.prices?.[period];
+        prices[period]=original!=null&&original!==""&&zincPlanPrice(original,"CNY")===quote?original:usd;
+    }
+    e={...e,prices};
+}
+o(!0),OD(e).then(({data:e})=>{e&&(gE.success(c(n?
+JS);
+$replace('const r=e*i.months*i.discount;return{...t,[n]:r.toFixed(2)}', 'const r=e*i.months*i.discount;return{...t,[n]:zincCode==="CNY"?zincPlanPrice(r.toFixed(2),"CNY"):r.toFixed(2)}');
+$replace('})(parseFloat(e.target.value))', '})(zincCode==="CNY"?parseFloat(zincCnyToUsd(parseFloat(e.target.value))):parseFloat(e.target.value))');
+$replace('children:c("plan.form.price.title")', 'children:c("plan.form.price.title")+(zincCurrency.code?" ("+zincCurrency.code+")":"")');
+$replace('className:"absolute left-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground",children:"¥"', 'className:"absolute left-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground",children:zincCurrency.symbol');
+$replace('step:"0.01",prefix:"¥"', 'step:"0.01",unit:zincCurrency.symbol', 2);
+$replace('type:s="text",unit:o,className:a,disabled:l,required:c,extra:d,children:u,onChangeCustom:h,valueCustom:g', 'type:s="text",unit:o,step:j,className:a,disabled:l,required:c,extra:d,children:u,onChangeCustom:h,valueCustom:g');
+$replace('...e,type:s,placeholder:i,disabled:l,className:Im("h-9 font-mono text-xs transition-all focus-visible:ring-1"', '...e,type:s,step:j,placeholder:i,disabled:l,className:Im("h-9 font-mono text-xs transition-all focus-visible:ring-1"');
+$replace('function c6t(){const{t:e}=jy("subscribe"),', 'function c6t(){const{t:e}=jy("subscribe"),{data:zincSettings}=pC({queryKey:["settings","site"],queryFn:()=>kT.getSettings("site")}),zincSite=zincSettings?.data?.site,zincPricing=zincSite?.pricing_currency,');
+$replace('columns:n6t(m,e)', 'columns:n6t(m,e,zincPricing)');
+$replace('Q.jsx(l6t,{})', 'Q.jsx(l6t,{currency:zincPricing})');
+$replace('zincPricing=zincSite?.pricing_currency,', <<<'JS'
+zincPricing=zincSite?.pricing_currency,zincQC=lC(),{i18n:zincI18n}=jy(),zincZh=zincI18n.language?.startsWith("zh"),{mutateAsync:zincSave,isPending:zincSaving}=mC({mutationFn:kT.saveSettings}),zincSwitch=async(code)=>{if(!zincSite||zincSaving||zincPricing===code)return;if(!window.confirm(zincZh?"将商店计价币种切换为 "+code+"？新报价按 $0.88 = ¥5.88 换算。已生成的订单、付款链接和美元账本保留原币种。":"Switch storefront pricing to "+code+"? New quotes use $0.88 = ¥5.88. Existing orders, payment links and the USD ledger keep their currency."))return;const changes={pricing_currency:code};try{const response=await zincSave(changes);if(response?.data!==true)throw Error();zincQC.setQueryData(["settings","site"],previous=>({...previous,data:{...previous?.data,site:{...previous?.data?.site,...changes}}}));gE.success(zincZh?"已保存计价币种":"Pricing currency saved")}catch{gE.error(zincZh?"币种保存失败，请重试":"Could not save pricing currency. Try again.")}},
+JS);
+$replace('return Q.jsx(i6t,{refreshData:m,children:Q.jsxs("div",{className:"space-y-4",children:[Q.jsx(HGt,', <<<'JS'
+return Q.jsx(i6t,{refreshData:m,children:Q.jsxs("div",{className:"space-y-4",children:[Q.jsxs("div",{role:"group","aria-label":zincZh?"商店计价币种":"Storefront pricing currency",className:"flex flex-wrap items-center gap-2",children:[Q.jsx("span",{className:"text-sm font-medium",children:zincZh?"商店计价币种":"Storefront pricing currency"}),...[["USD","$"],["CNY","¥"]].map(([code,symbol])=>{const active=zincPricing===code;return Q.jsx(Lf,{type:"button",variant:active?"default":"outline",size:"sm","aria-pressed":active,disabled:!zincSite||zincSaving,onClick:()=>zincSwitch(code),children:code+" ("+symbol+")"},code)})]}),Q.jsx(HGt,
+JS);
+$replace('function TS(e,t=!0){', 'function TS(e,t=!0,zincCode="USD"){const zincSymbol=zincCode==="CNY"?"¥":"$";');
+$replace('t?"¥0.00":"0.00"', 't?zincSymbol+"0.00":"0.00"', 2);
+$replace('return t?`¥${i}`:i', 'return t?zincSymbol+i:i');
+$replace('children:["¥",n]', 'children:[e.original.ledger_currency==="CNY"?"¥":"$",n]');
+$replace('children:t?`¥${n}`:"-"', 'children:t?TS(t,true,e.original.ledger_currency):"-"');
+$replace('children:"CNY"', 'children:"USD"');
+$replace('TS(r?.total_amount||0)', 'TS(r?.total_amount||0,true,r?.ledger_currency)');
+$replace('TS(r?.balance_amount||0)', 'TS(r?.balance_amount||0,true,r?.ledger_currency)');
+$replace('TS(r?.discount_amount||0)', 'TS(r?.discount_amount||0,true,r?.ledger_currency)');
+$replace('TS(r?.refund_amount||0)', 'TS(r?.refund_amount||0,true,r?.ledger_currency)');
+$replace('TS(r?.surplus_amount||0)', 'TS(r?.surplus_amount||0,true,r?.ledger_currency)');
+$replace('TS(r?.commission_balance||0)', 'TS(r?.commission_balance||0,true,r?.ledger_currency)');
+$replace('TS(r?.actual_commission_balance||0)', 'TS(r?.actual_commission_balance||0,true,r?.ledger_currency)');
+$replace('`¥${H$t(e.value)}`', '`$${H$t(e.value)}`');
+$replace('`¥${H$t(t)}`', '`$${H$t(t)}`');
+$replace('children:["¥",H$t(d?.summary?', 'children:["$",H$t(d?.summary?', 2);
+$replace('" ¥",H$t(d?.summary?.avg_paid_amount', '" $",H$t(d?.summary?.avg_paid_amount');
+$replace('==oqt.AMOUNT?"¥":"%"', '==oqt.AMOUNT?"$":"%"');
+$replace('unit:"¥"', 'unit:"$"', 2);
+$replace('i.balance?`¥${(i.balance/100).toFixed(2)}`:"¥0.00"', 'TS(i.balance)');
+$replace('i.commission_balance?`¥${(i.commission_balance/100).toFixed(2)}`:"¥0.00"', 'TS(i.commission_balance)');
+$replace('className:"text-sm text-muted-foreground",children:"¥"', 'className:"text-sm text-muted-foreground",children:"$"', 2);
+$replace('border-input px-3 py-1 shadow-sm",children:"¥"', 'border-input px-3 py-1 shadow-sm",children:"$"', 2);
+$replace('mZt=py({plan_change_enable:', 'mZt=py({checkout_protection_minutes:yy().int().min(0).max(1440).default(60),plan_change_enable:');
+$replace('fZt={plan_change_enable:', 'fZt={checkout_protection_minutes:60,plan_change_enable:');
+$replace('function _Zt(){const{t:e}=jy("settings"),', 'function _Zt(){const{t:e,i18n:zincI18n}=jy("settings"),zincZh=zincI18n.language?.startsWith("zh"),[zincMinutes,zincSetMinutes]=H.useState(null),');
+$replace('children:[Q.jsx($y,{control:r.control,name:"plan_change_enable"', <<<'JS'
+children:[Q.jsx($y,{control:r.control,name:"checkout_protection_minutes",render:({field})=>Q.jsxs(Gy,{children:[
+    Q.jsx(Zy,{className:"text-base",children:zincZh?"付款链接生成后，多久可以取消订单（分钟）":"Wait before cancelling an order with a payment link (minutes)"}),
+    Q.jsx(Xy,{children:zincZh?"默认 60 分钟，可填 0–1440。填 0 后，用户可立即取消待支付订单。":"Default: 60 minutes. Enter 0–1440. Set 0 to let users cancel unpaid orders immediately."}),
+    Q.jsx(Yy,{children:Q.jsx(u8e,{...field,type:"number",min:0,max:1440,step:1,disabled:!s?.data?.subscribe,className:"max-w-40",value:zincMinutes??field.value,onChange:event=>zincSetMinutes(event.target.value),onBlur:event=>{const value=event.target.valueAsNumber;if(!Number.isInteger(value)||value<0||value>1440){r.setError(field.name,{type:"validate",message:zincZh?"请输入 0 到 1440 之间的整数。":"Enter a whole number from 0 to 1440."});return;}r.clearErrors(field.name);zincSetMinutes(null);field.onChange(value);field.onBlur();}})}),
+    Q.jsx(Qy,{})]})}),Q.jsx($y,{control:r.control,name:"plan_change_enable"
+JS);
+$replace(<<<'BEFORE0'
+const n=await TT(t);
+BEFORE0, <<<'AFTER0'
+const n=await TT({...t,traffic_settings:{limit_gib:Number(document.getElementById("quota-limit").value),reset_day:Number(document.getElementById("quota-day").value),reset_time:document.getElementById("quota-time").value,warning_percent:Number(document.getElementById("quota-warning").value),mode:document.getElementById("quota-mode").value}});
+AFTER0);
+$replace(<<<'BEFORE1'
+Q.jsx($y,{control:s.control,name:"is_active",render:({field:e})=>Q.jsxs(Gy,{className:"flex flex-row items-center justify-between rounded-lg border p-3"
+BEFORE1, <<<'AFTER1'
+Q.jsx(zincQuotaFields,{key:n?.id??"new",value:n?.traffic_settings}),Q.jsx($y,{control:s.control,name:"is_active",render:({field:e})=>Q.jsxs(Gy,{className:"flex flex-row items-center justify-between rounded-lg border p-3"
+AFTER1);
+$replace(<<<'BEFORE2'
+const n=e.load_status;if(!n)return Q.jsx("span",{className:"text-xs text-muted-foreground",children:t("columns.noData")});const{cpu:i,mem:r,disk:s}=p5t(e)
+BEFORE2, <<<'AFTER2'
+const n=e.load_status;if(!n)return Q.jsx(zincQuotaUsage,{quota:e.traffic_quota});const{cpu:i,mem:r,disk:s}=p5t(e)
+AFTER2);
+$replace(<<<'BEFORE3'
+children:[Q.jsx(l3t,{label:"CPU",value:i,icon:Aat,tone:f5t(i,"cpu")})
+BEFORE3, <<<'AFTER3'
+children:[Q.jsx(zincQuotaUsage,{quota:e.traffic_quota}),Q.jsx(l3t,{label:"CPU",value:i,icon:Aat,tone:f5t(i,"cpu")})
+AFTER3);
+$nodes = 'Q.jsx(M3t,{machineId:e.id,machineName:e.name,open:t,t:i,onNavigate:d})';
+$token = 'Q.jsx(I3t,{machineId:e.id,t:i})';
+$install = 'Q.jsx(R3t,{machineId:e.id,open:t,t:i})';
+$replace(implode(',', [$token, $install, $nodes]), implode(',', [str_replace('machineId:e.id', 'quota:e.traffic_quota,settings:e.traffic_settings,machineId:e.id', $nodes), $token, $install]));
+$replace('function M3t({machineId:e,', 'function M3t({quota:zincQuota,settings:zincSettings,machineId:e,');
+$replace('g=h.filter(e=>e.enabled).length;return Q.jsxs(s8e,{children:[Q.jsx(o8e,', 'g=h.filter(e=>e.enabled).length;return Q.jsxs(Q.Fragment,{children:[Q.jsx(zincMachineUsage,{quota:zincQuota,settings:zincSettings}),Q.jsxs(s8e,{children:[Q.jsx(o8e,');
+$replace('Q.jsx(O3t,{machineId:e,machineName:t,open:l,onOpenChange:c,t:i})]})}', 'Q.jsx(O3t,{machineId:e,machineName:t,open:l,onOpenChange:c,t:i})]})]})}');
+$js .= "\n" . <<<'QUOTA'
+function zincQuotaFields({value = {}}) {
+  const { i18n } = jy();
+  const zh = (i18n.resolvedLanguage || i18n.language || '').startsWith('zh');
+  const label = (id, title, control) => Q.jsxs('label', {htmlFor:id,className:'grid gap-1 text-xs',children:[title,control]});
+  const input = (id,title,type,defaultValue,min,max,step) => label(id,title,Q.jsx('input',{id,type,defaultValue,min,max,step,required:true,className:'rounded-md border bg-background p-2'}));
+  return Q.jsxs('fieldset',{className:'grid grid-cols-2 gap-2 rounded-lg border p-3',children:[
+    Q.jsx('legend',{children:zh?'整机流量配额':'Server traffic quota'}),
+    input('quota-limit',zh?'流量上限（GiB，0 不限）':'Limit GiB (0 = unlimited)','number',value.limit_gib??0,0,8000000,'any'),
+    input('quota-warning',zh?'剩余流量告警 (%)':'Remaining traffic warning (%)','number',value.warning_percent??5,0,100,1),
+    input('quota-day',zh?'每月重置日（0 不重置）':'Monthly reset day (0 = never)','number',value.reset_day??1,0,31,1),
+    input('quota-time',zh?'重置时间（面板时区）':'Reset time (panel timezone)','time',value.reset_time??'00:00'),
+    label('quota-mode',zh?'流量计算方式':'Accounting mode',Q.jsx('select',{id:'quota-mode',defaultValue:value.mode??'total',className:'rounded-md border bg-background p-2',children:[['total',zh?'上行＋下行':'Upload + download'],['ul',zh?'仅上行':'Upload'],['dl',zh?'仅下行':'Download'],['max',zh?'取上行与下行较大值':'Higher of upload and download']].map(([key,title])=>Q.jsx('option',{value:key,children:title},key))}))
+  ]});
+}
+function zincQuotaUsage({quota}) {
+  const { i18n } = jy();
+  if (!quota) return null;
+  return Q.jsx('div',{className:quota.status?'text-xs text-amber-600':'text-xs text-muted-foreground',children:
+    ((i18n.resolvedLanguage || i18n.language || '').startsWith('zh')?'流量 ':'Traffic ')+(quota.used_bytes==null?'—':RS(quota.used_bytes))+' / '+(quota.limit_bytes?RS(quota.limit_bytes):'∞')});
+}
+function zincMachineUsage({quota,settings}) {
+  const {i18n} = jy();
+  const zh = (i18n.resolvedLanguage || i18n.language || '').startsWith('zh');
+  const used = quota?.used_bytes == null ? '—' : RS(quota.used_bytes);
+  const day = Number(settings?.reset_day);
+  const time = settings?.reset_time;
+  const reset = day === 0 ? (zh?'不重置':'Never') : day > 0 && time ? (
+    zh ? (day === 31 ? '每月最后一天' : '每月 ' + day + ' 日') + ' ' + time
+       : (day === 31 ? 'Last day of each month' : 'Day ' + day + ' of each month') + ' at ' + time
+  ) : '—';
+  return Q.jsxs(s8e,{children:[Q.jsx(o8e,{className:'pb-3',children:Q.jsx(a8e,{className:'text-sm',children:zh?'服务器流量':'Server traffic'})}),Q.jsx(c8e,{children:Q.jsxs('dl',{className:'grid grid-cols-2 gap-3 text-sm sm:grid-cols-3',children:[
+    Q.jsxs('div',{children:[Q.jsx('dt',{children:zh?'流量总量':'Traffic limit'}),Q.jsx('dd',{className:'font-mono font-semibold',children:quota?.limit_bytes ? RS(quota.limit_bytes) : '∞'})]}),
+    Q.jsxs('div',{children:[Q.jsx('dt',{children:zh?'整机已用流量':'Machine traffic used'}),Q.jsx('dd',{className:'font-mono font-semibold',children:used})]}),
+    Q.jsxs('div',{children:[Q.jsx('dt',{children:zh?'重置日期':'Reset date'}),Q.jsx('dd',{className:'font-mono font-semibold',children:reset})]})
+  ]})})]});
+}
+QUOTA;
+require __DIR__ . '/disposable-email-patch.php';
+require __DIR__ . '/test-patch.php';
+if ($mode === 'emit') {
+    echo $js;
+    exit;
+}
+if (!in_array($mode, ['stage', 'apply', 'startup'], true)) {
+    throw new RuntimeException('Expected emit, stage, apply or startup.');
+}
+// Publish the new entry before switching the manifest. Keep the old file for open tabs.
+$manifest['index.html']['file'] = $patched;
+$files = ["$root/$patched" => $js];
+if ($mode !== 'stage') {
+    $files[$manifestPath] = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+}
+foreach ($files as $file => $content) {
+    $tmp = $file . '.tmp';
+    if (file_put_contents($tmp, $content, LOCK_EX) !== strlen($content) || !chmod($tmp, 0644) || !rename($tmp, $file)) {
+        throw new RuntimeException('Could not publish admin asset: ' . $file);
+    }
+}
