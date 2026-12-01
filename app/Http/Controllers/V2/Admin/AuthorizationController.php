@@ -16,7 +16,7 @@ class AuthorizationController extends Controller
             'switch_on' => (bool) admin_setting('google_login_enabled', false),
             'configured' => $google->configured(),
             'client_id' => config('google_login.client_id'),
-            'callback' => $google->origin() ? $google->origin() . GoogleIdentity::CALLBACK : null,
+            'callbacks' => array_map(fn ($origin) => $origin . GoogleIdentity::CALLBACK, $google->origins()),
         ]])->header('Cache-Control', 'no-store');
     }
 

@@ -12,16 +12,20 @@ class GoogleIdentity
 {
     public const CALLBACK = '/api/v1/passport/google/callback';
 
-    public function origin(): ?string
+    public function origins(): array
     {
-        $origin = config('google_login.origin');
-        return is_string($origin) && preg_match('~^https://[a-z0-9.-]+(?::[0-9]{1,5})?$~D', $origin)
-            ? $origin : null;
+        $origins = array_map('trim', explode(',', (string) config('google_login.origins')));
+        foreach ($origins as $origin) {
+            if (!preg_match('~^https://[a-z0-9.-]+(?::[0-9]{1,5})?$~D', $origin)) {
+                return [];
+            }
+        }
+        return array_values(array_unique($origins));
     }
 
     public function configured(): bool
     {
-        return $this->origin() !== null
+        return $this->origins() !== []
             && filled(config('google_login.client_id')) && filled(config('google_login.client_secret'));
     }
 
@@ -30,11 +34,11 @@ class GoogleIdentity
         return $this->configured() && (bool) admin_setting('google_login_enabled', false);
     }
 
-    public function authorizationUrl(string $state, string $nonce, string $verifier): string
+    public function authorizationUrl(string $origin, string $state, string $nonce, string $verifier): string
     {
         return 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
             'client_id' => config('google_login.client_id'),
-            'redirect_uri' => $this->origin() . self::CALLBACK,
+            'redirect_uri' => $origin . self::CALLBACK,
             'response_type' => 'code',
             'scope' => 'openid email',
             'prompt' => 'select_account',
@@ -45,7 +49,7 @@ class GoogleIdentity
         ], '', '&', PHP_QUERY_RFC3986);
     }
 
-    public function subject(string $code, string $verifier, string $nonce): string
+    public function subject(string $origin, string $code, string $verifier, string $nonce): string
     {
         $token = Http::asForm()->acceptJson()->timeout(8)->withoutRedirecting()
             ->post('https://oauth2.googleapis.com/token', [
@@ -53,7 +57,7 @@ class GoogleIdentity
                 'code_verifier' => $verifier,
                 'client_id' => config('google_login.client_id'),
                 'client_secret' => config('google_login.client_secret'),
-                'redirect_uri' => $this->origin() . self::CALLBACK,
+                'redirect_uri' => $origin . self::CALLBACK,
                 'grant_type' => 'authorization_code',
             ])->throw()->json('id_token');
 

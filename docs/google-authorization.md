@@ -3,11 +3,11 @@
 后台入口：系统管理 → 第三方授权。默认关闭。
 
 1. 在 Google Cloud 创建专用的 **Web application** OAuth 客户端。测试环境使用另一个客户端。
-2. 在服务端设置 `GOOGLE_LOGIN_ORIGIN`、`GOOGLE_LOGIN_CLIENT_ID` 和 `GOOGLE_LOGIN_CLIENT_SECRET`。Origin 只填 HTTPS 入口（例如 `https://net.zinc.run`），不加路径或末尾斜杠。不要复用其他应用的 Client Secret。
-3. 在 Google 登记后台列表显示的回调地址。生产地址为 `https://net.zinc.run/api/v1/passport/google/callback`。关闭回调路径的 CDN 缓存，并让访问日志省略回调的查询参数。
+2. 在服务端设置 `GOOGLE_LOGIN_ORIGINS`、`GOOGLE_LOGIN_CLIENT_ID` 和 `GOOGLE_LOGIN_CLIENT_SECRET`。多个 HTTPS 入口用英文逗号分隔，不加路径或末尾斜杠。旧的 `GOOGLE_LOGIN_ORIGIN` 可以继续用于单域名环境。
+3. 在同一个 Google Web 客户端登记后台列表显示的所有回调地址。每个入口使用自己的 `/api/v1/passport/google/callback`。关闭各入口回调路径的 CDN 缓存，并让访问日志省略回调的查询参数。
 4. 部署 XBoard 及配套 EZ_THEME 构建，运行数据库迁移。在隔离环境确认真实绑定、登录、已绑定账号解绑和密码登录，然后在后台开启。
 
-Google 登录只显示在配置的站点。用户先登录本站，在个人中心用当前密码确认绑定。在 Google 验证后，通过稳定的账号 ID 查找绑定；同邮箱不自动关联，也不创建新用户。管理员和员工只能用现有登录方式。
+Google 登录只显示在配置的入口，授权后回到发起域名。用户在任一入口绑定一次，就可以在其他已配置入口用同一个 Google 账号登录。各域名独立建立会话。绑定必须先登录本站并在个人中心确认当前密码；同邮箱不会自动关联，也不会创建新用户。管理员和员工只能用现有登录方式。
 
 关闭开关会停止新的 Google 登录和绑定，并保留已有绑定。用户仍可以解绑。解绑会撤销这个账号通过 Google 签发的本站会话，保留密码登录会话。服务端不持久保存 Google ID token、访问令牌或刷新令牌。
 

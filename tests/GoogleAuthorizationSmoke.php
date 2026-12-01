@@ -24,11 +24,12 @@ set_exception_handler(static function (Throwable $error): void {
     fwrite(STDERR, (string) $error . PHP_EOL);
     exit(1);
 });
+$origins = ['https://test.example', 'https://backup.example', 'https://backup-two.example', 'https://backup-three.example', 'https://backup-four.example'];
 config([
     'app.debug' => true,
     'database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'database.connections.sqlite.url' => null,
     'cache.stores.redis' => ['driver' => 'array'], 'cache.default' => 'array',
-    'google_login.origin' => 'https://test.example', 'google_login.client_id' => 'test-client',
+    'google_login.origins' => implode(', ', $origins), 'google_login.client_id' => 'test-client',
     'google_login.client_secret' => 'test-only-secret',
 ]);
 $app['db']->purge('sqlite');
@@ -60,12 +61,13 @@ function user(string $email, array $attributes = []): User
     ]);
 }
 
-function send(string $path, string $method = 'GET', array $data = [], ?string $browser = null, ?string $auth = null, string $origin = 'https://test.example')
+function send(string $path, string $method = 'GET', array $data = [], ?string $browser = null, ?string $auth = null, ?string $origin = null, string $site = 'https://test.example', string $ip = '203.0.113.10')
 {
     Auth::forgetGuards();
-    $request = Request::create('https://test.example' . $path, $method, $data,
+    $request = Request::create($site . $path, $method, $data,
         $browser === null ? [] : ['__Host-xboard-google' => $browser], [], [
-            'HTTP_ACCEPT' => 'application/json', 'HTTP_ORIGIN' => $origin, 'HTTP_AUTHORIZATION' => $auth ?? '',
+            'HTTP_ACCEPT' => 'application/json', 'HTTP_ORIGIN' => $origin ?? $site, 'HTTP_AUTHORIZATION' => $auth ?? '',
+            'REMOTE_ADDR' => $ip,
         ]);
     return app(HttpKernel::class)->handle($request);
 }
@@ -92,22 +94,24 @@ $key = openssl_pkey_new(['private_key_bits' => 2048]);
 $rsa = openssl_pkey_get_details($key)['rsa'];
 $jwt = '';
 $expectedVerifier = '';
+$expectedCallback = '';
 Http::preventStrayRequests();
 Http::fake([
     'https://www.googleapis.com/oauth2/v3/certs' => Http::response(['keys' => [[
         'kid' => 'test-key', 'kty' => 'RSA', 'alg' => 'RS256',
         'n' => JWT::urlsafeB64Encode($rsa['n']), 'e' => JWT::urlsafeB64Encode($rsa['e']),
     ]]]),
-    'https://oauth2.googleapis.com/token' => function ($request) use (&$jwt, &$expectedVerifier) {
-        check($request['redirect_uri'] === 'https://test.example/api/v1/passport/google/callback', 'Wrong code exchange callback');
+    'https://oauth2.googleapis.com/token' => function ($request) use (&$jwt, &$expectedVerifier, &$expectedCallback) {
+        check($request['redirect_uri'] === $expectedCallback, 'Wrong code exchange callback');
         check($expectedVerifier === JWT::urlsafeB64Encode(hash('sha256', $request['code_verifier'], true)), 'Wrong PKCE verifier');
         return Http::response(['id_token' => $jwt]);
     },
 ]);
 
-$signIdentity = function (array $params, array $claims = []) use ($key, &$jwt, &$expectedVerifier) {
+$signIdentity = function (array $params, array $claims = []) use ($key, &$jwt, &$expectedVerifier, &$expectedCallback) {
     check($params['code_challenge_method'] === 'S256', 'Expected PKCE S256');
     $expectedVerifier = $params['code_challenge'];
+    $expectedCallback = $params['redirect_uri'];
     $jwt = JWT::encode($claims + [
         'sub' => 'test-subject', 'email' => 'member@example.test', 'iss' => 'https://accounts.google.com',
         'aud' => 'test-client', 'nonce' => $params['nonce'], 'iat' => time(), 'exp' => time() + 120,
@@ -126,7 +130,8 @@ if (in_array('--browser', $argv, true)) {
         }
         $path = $input['path'];
         check(str_starts_with($path, $passport) || str_starts_with($path, $account) || str_starts_with($path, $admin), 'Unexpected fixture endpoint');
-        $response = send($path, $input['method'], $input['data'] ?? [], $input['browser'] ?? null, $input['auth'] ?? null, $input['origin'] ?? '');
+        $response = send($path, $input['method'], $input['data'] ?? [], $input['browser'] ?? null, $input['auth'] ?? null,
+            $input['origin'] ?? '', $input['site'] ?? 'https://test.example');
         echo json_encode([
             'status' => $response->getStatusCode(), 'body' => $response->getContent(),
             'headers' => $response->headers->all(),
@@ -139,17 +144,25 @@ check(!payload(send($passport . 'status'))['enabled'], 'Google must default to d
 payload(send($admin . 'list', auth: $memberAuth), 403);
 check(!str_contains(send($admin . 'list', auth: $adminAuth)->getContent(), 'test-only-secret'), 'Admin list disclosed the secret');
 check(payload(send($admin . 'google', 'POST', ['enabled' => true], auth: $adminAuth))[0]['enabled'], 'Admin could not enable Google');
+check(payload(send($admin . 'list', auth: $adminAuth))[0]['callbacks'] === array_map(fn ($site) => $site . $passport . 'callback', $origins),
+    'Admin did not list all configured callbacks');
 payload(send($passport . 'start', 'POST', origin: 'https://unrelated.example'), 403);
+// Keep the host checks separate from the default client's rate limit.
+$hostCheckIp = '203.0.113.11';
+check(!payload(send($passport . 'status', site: 'https://unrelated.example'))['enabled'], 'Unlisted host offers Google login');
+payload(send($passport . 'start', 'POST', site: 'https://unrelated.example', ip: $hostCheckIp), 403);
+payload(send($passport . 'callback', site: 'https://unrelated.example', ip: $hostCheckIp), 404);
 payload(send($account . 'start', 'POST', ['password' => 'wrong'], auth: $memberAuth), 400);
 payload(send($account . 'start', 'POST', $password, auth: $adminAuth), 409);
 
-$authorize = function (?string $auth = null, array $claims = [], string $code = 'test-code') use ($passport, $account, $password, $signIdentity) {
-    $start = $auth ? send($account . 'start', 'POST', $password, auth: $auth) : send($passport . 'start', 'POST');
+$authorize = function (?string $auth = null, array $claims = [], string $site = 'https://test.example', string $ip = '203.0.113.10') use ($passport, $account, $password, $signIdentity) {
+    $start = $auth ? send($account . 'start', 'POST', $password, auth: $auth, site: $site, ip: $ip) : send($passport . 'start', 'POST', site: $site, ip: $ip);
     $cookie = $start->headers->getCookies()[0] ?? null;
     parse_str(parse_url(payload($start)['url'], PHP_URL_QUERY), $params);
+    check($params['redirect_uri'] === $site . $passport . 'callback', 'Wrong authorization callback');
     check($cookie?->isSecure() && $cookie->isHttpOnly() && !$cookie->getDomain() && $cookie->getSameSite() === 'lax', 'Unsafe authorization cookie');
     $signIdentity($params, $claims);
-    $callback = $passport . 'callback?' . http_build_query(['code' => $code, 'state' => $params['state']]);
+    $callback = $passport . 'callback?' . http_build_query(['code' => 'test-code', 'state' => $params['state']]);
     return [$cookie->getValue(), $callback];
 };
 
@@ -171,6 +184,19 @@ payload(send($account . 'finish', 'POST', browser: $browser, auth: $otherAuth), 
 check(payload(send($account . 'finish', 'POST', browser: $browser, auth: $memberAuth)) === true, 'Valid bind rejected');
 payload(send($account . 'finish', 'POST', browser: $browser, auth: $memberAuth), 403);
 check(!array_key_exists('google_subject', $member->fresh()->toArray()), 'Binding identifier disclosed in user response');
+
+foreach ($origins as $site) {
+    check(payload(send($passport . 'status', site: $site))['enabled'], 'Listed host does not offer Google login');
+    [$browser, $callback] = $authorize(site: $site, ip: $hostCheckIp);
+    $wrongSite = $site === $origins[0] ? $origins[1] : $origins[0];
+    check(send($callback, browser: $browser, site: $wrongSite, ip: $hostCheckIp)->headers->get('Location') === $wrongSite . '/#/login?google=error',
+        'Callback accepted on another allowed host');
+    check(send($callback, browser: $browser, site: $site, ip: $hostCheckIp)->headers->get('Location') === $site . '/#/login?google=ready',
+        'Callback did not return to the initiating host');
+    payload(send($passport . 'finish', 'POST', browser: $browser, site: $wrongSite, ip: $hostCheckIp), 403);
+    $auth = payload(send($passport . 'finish', 'POST', browser: $browser, site: $site, ip: $hostCheckIp))['auth_data'];
+    check(AuthService::findUserByBearerToken($auth)?->id === $member->id, 'A listed host did not sign in the existing account');
+}
 
 [$browser, $callback] = $authorize($otherAuth);
 send($callback, browser: $browser);

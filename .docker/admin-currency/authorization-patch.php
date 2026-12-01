@@ -42,7 +42,7 @@ function zincAuthorizationPage() {
       Q.jsxs('dl',{className:'space-y-1 text-sm break-all',children:[
         Q.jsx('dt',{children:tr('配置状态','Configuration')}),Q.jsx('dd',{children:row.configured?tr('已配置','Configured'):tr('未配置','Not configured')}),
         Q.jsx('dt',{children:'Client ID'}),Q.jsx('dd',{children:row.client_id||'—'}),
-        Q.jsx('dt',{children:tr('回调地址','Callback URL')}),Q.jsx('dd',{children:row.callback||'—'})
+        Q.jsx('dt',{children:tr('回调地址','Callback URLs')}),Q.jsx('dd',{children:row.callbacks?.length?Q.jsx('ul',{children:row.callbacks.map(url=>Q.jsx('li',{children:url},url))}):'—'})
       ]}),
       Q.jsx('p',{className:'text-sm text-muted-foreground',children:tr('Client Secret 在服务端配置。关闭登录不会删除用户的绑定。','Client Secret is configured on the server. Turning off sign-in leaves existing connections in place.')})
     ]},row.provider))})

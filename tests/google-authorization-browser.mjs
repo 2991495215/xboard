@@ -24,6 +24,7 @@ function call(input) {
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const origin = 'https://test.example';
+const backup = 'https://backup.example';
 const themeHtml = readFileSync(resolve(themeDir, 'dashboard.blade.php'), 'utf8')
   .replace(/@json\(\$title\)/g, JSON.stringify('ZINC test')).replace(/\{\{\$title\}\}/g, 'ZINC test');
 const entry = JSON.parse(readFileSync(resolve(adminDir, 'manifest.json'), 'utf8'))['index.html'];
@@ -35,6 +36,7 @@ try {
   const context = await browser.newContext({ locale: 'zh-CN' });
   const events = [];
   let start = 0;
+  let loginOrigin = origin;
   const html = body => ({ contentType: 'text/html; charset=utf-8', body });
   const redirect = url => '<script>location.replace(' + JSON.stringify(url) + ')</script>';
   const asset = (root, path) => {
@@ -48,13 +50,13 @@ try {
     const url = new URL(request.url());
     if (url.origin === 'https://accounts.google.com') {
       assert.equal(url.pathname, '/o/oauth2/v2/auth');
-      assert.equal(url.searchParams.get('redirect_uri'), origin + '/api/v1/passport/google/callback');
+      assert.equal(url.searchParams.get('redirect_uri'), loginOrigin + '/api/v1/passport/google/callback');
       await call({ sign: Object.fromEntries(url.searchParams) });
       const callback = new URL(url.searchParams.get('redirect_uri'));
       callback.search = new URLSearchParams({ code: 'local-' + ++start, state: url.searchParams.get('state') });
       return route.fulfill(html(redirect(callback.href)));
     }
-    if (url.origin !== origin) return route.abort();
+    if (![origin, backup].includes(url.origin)) return route.abort();
     if (url.pathname === '/') return route.fulfill(html(themeHtml));
     if (url.pathname === adminPath) {
       const settings = JSON.stringify({ secure_path: adminPath.slice(1), base_url: '/', title: 'ZINC test' });
@@ -70,13 +72,13 @@ try {
       const headers = await request.allHeaders();
       const browserCookie = headers.cookie?.match(/(?:^|; )__Host-xboard-google=([^;]+)/)?.[1];
       const result = await call({ path: url.pathname + url.search, method: request.method(), data: request.postDataJSON(),
-        auth: headers.authorization, origin: headers.origin, browser: browserCookie });
+        auth: headers.authorization, origin: headers.origin, site: url.origin, browser: browserCookie });
       events.push([url.pathname, result.status]);
       const replyHeaders = Object.fromEntries(Object.entries(result.headers).map(([key, values]) => [key, values.join('\n')]));
       if (result.status === 303) {
         assert(browserCookie, 'Browser did not send the SameSite cookie on callback');
         const target = replyHeaders.location;
-        assert(target.startsWith(origin + '/#/'));
+        assert(target.startsWith(url.origin + '/#/'));
         delete replyHeaders.location;
         return route.fulfill({ status: 200, headers: replyHeaders, ...html(redirect(target)) });
       }
@@ -120,13 +122,15 @@ try {
 
   await context.clearCookies();
   await member.evaluate(() => { localStorage.removeItem('token'); localStorage.removeItem('auth_data'); sessionStorage.clear(); });
-  await member.goto(origin + '/#/login');
+  loginOrigin = backup;
+  await member.goto(backup + '/#/login');
+  await member.evaluate(() => localStorage.setItem('language', 'zh-CN'));
   await member.reload();
   await member.getByRole('button', { name: '使用 Google 登录', exact: true }).click();
-  await member.waitForURL('**/#/dashboard');
+  await member.waitForURL(backup + '/#/dashboard');
   const googleAuth = await member.evaluate(() => localStorage.getItem('auth_data'));
   assert(googleAuth?.startsWith('Bearer ') && googleAuth !== memberAuth);
-  await member.goto(origin + '/#/profile');
+  await member.goto(backup + '/#/profile');
   await member.getByLabel('确认当前密码').fill('local-test-password');
   await Promise.all([
     member.waitForEvent('load'),

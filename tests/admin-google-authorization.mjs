@@ -45,7 +45,9 @@ try {
         mutations.push(enabled);
       }
       return route.fulfill({ json: { status: 'success', data: [{ provider: 'Google', enabled, switch_on: enabled, configured,
-        client_id: configured ? 'test-client-id' : null, callback: 'https://theme.test/api/v1/passport/google/callback' }] } });
+        client_id: configured ? 'test-client-id' : null, callbacks: [
+          'https://theme.test/api/v1/passport/google/callback', 'https://backup.test/api/v1/passport/google/callback',
+        ] }] } });
     }
     return route.fulfill({ json: { data: [] } });
   });
@@ -59,6 +61,7 @@ try {
   configured = true;
   await page.reload();
   await page.getByText('test-client-id').waitFor();
+  await page.getByText('https://backup.test/api/v1/passport/google/callback', { exact: true }).waitFor();
   await toggle.click();
   await page.waitForFunction(() => {
     const toggle = document.querySelector('section input[type=checkbox]');

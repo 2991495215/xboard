@@ -63,7 +63,9 @@ class GoogleController extends Controller
         $state = bin2hex(random_bytes(32));
         $nonce = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
+        $origin = $request->getSchemeAndHttpHost();
         Cache::put('google-login:flow:' . $browser, [
+            'origin' => $origin,
             'state' => $state,
             'nonce' => $nonce,
             'verifier' => $verifier,
@@ -73,7 +75,7 @@ class GoogleController extends Controller
             'version' => $user?->google_binding_version,
         ], 600);
 
-        return $this->success(['url' => $this->google->authorizationUrl($state, $nonce, $verifier)])
+        return $this->success(['url' => $this->google->authorizationUrl($origin, $state, $nonce, $verifier)])
             ->header('Cache-Control', 'no-store')->cookie($this->cookie($browser, 600));
     }
 
@@ -85,17 +87,20 @@ class GoogleController extends Controller
 
         $state = $request->query('state');
         $browser = $this->browser($request);
+        $origin = $request->getSchemeAndHttpHost();
         $flow = $browser && $this->validRandom($state)
-            ? $this->consume('flow', $browser, fn ($flow) => hash_equals($flow['state'], $state)) : null;
+            ? $this->consume('flow', $browser, fn ($flow) => ($flow['origin'] ?? null) === $origin
+                && hash_equals($flow['state'], $state)) : null;
         $target = $flow && $flow['user'] !== null ? 'profile' : 'login';
         $result = 'error';
         $code = $request->query('code');
 
         if ($flow && $this->google->enabled() && is_string($code) && $code !== '' && strlen($code) <= 2048) {
             try {
-                $subject = $this->google->subject($code, $flow['verifier'], $flow['nonce']);
+                $subject = $this->google->subject($origin, $code, $flow['verifier'], $flow['nonce']);
                 $binding = $flow['user'] === null ? User::where('google_subject', $subject)->first(['id', 'google_binding_version']) : null;
                 Cache::put('google-login:result:' . $browser, [
+                    'origin' => $origin,
                     'subject' => $subject,
                     'user' => $flow['user'],
                     'session' => $flow['session'],
@@ -109,7 +114,7 @@ class GoogleController extends Controller
             }
         }
 
-        $response = redirect()->away($this->google->origin() . '/#/' . $target . '?google=' . $result, 303)
+        $response = redirect()->away($origin . '/#/' . $target . '?google=' . $result, 303)
             ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
         return $result === 'ready' ? $response->cookie($this->cookie($browser, 60)) : $response;
     }
@@ -131,7 +136,8 @@ class GoogleController extends Controller
             return $this->fail([403, 'Google login is unavailable.']);
         }
 
-        $result = $this->consume('result', $browser, fn ($flow) => $flow['user'] === $user?->id
+        $result = $this->consume('result', $browser, fn ($flow) => ($flow['origin'] ?? null) === $request->getSchemeAndHttpHost()
+            && $flow['user'] === $user?->id
             && $flow['session'] === $user?->currentAccessToken()?->id);
         $response = $this->fail([403, 'Google account is not linked or authorization expired.']);
 
@@ -171,7 +177,7 @@ class GoogleController extends Controller
     public function unlink(Request $request)
     {
         // Removing a sign-in method is available even when Google is disabled.
-        abort_unless($this->sameOrigin($request, configured: false), 403);
+        abort_unless($this->sameOrigin($request), 403);
         $user = $request->user('sanctum');
         [$ok, $verified] = $this->confirmPassword($request, $user);
         if (!$ok) {
@@ -211,12 +217,12 @@ class GoogleController extends Controller
 
     private function onOrigin(Request $request): bool
     {
-        return $this->google->origin() === $request->getSchemeAndHttpHost();
+        return in_array($request->getSchemeAndHttpHost(), $this->google->origins(), true);
     }
 
-    private function sameOrigin(Request $request, bool $configured = true): bool
+    private function sameOrigin(Request $request): bool
     {
-        return (!$configured || $this->onOrigin($request)) && $request->isSecure()
+        return $request->isSecure()
             && $request->headers->get('Origin') === $request->getSchemeAndHttpHost();
     }
 
