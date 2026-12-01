@@ -12,3 +12,5 @@ Google 登录只显示在配置的站点。用户先登录本站，在个人中�
 关闭开关会停止新的 Google 登录和绑定，并保留已有绑定。用户仍可以解绑。解绑会撤销这个账号通过 Google 签发的本站会话，保留密码登录会话。服务端不持久保存 Google ID token、访问令牌或刷新令牌。
 
 回归验证：使用隔离 SQLite 与缓存运行 `tests/GoogleAuthorizationSmoke.php`。后台浏览器验证使用 `tests/admin-google-authorization.mjs`，传入用 `admin-patch.php apply` 生成的临时静态目录。EZ_THEME 的生产包浏览器回归包含授权的 UI 模拟流程。
+
+联调时使用同样的隔离 SQLite 环境运行 `node tests/google-authorization-browser.mjs <admin-dist> <theme-dist> php tests/GoogleAuthorizationSmoke.php --browser`。浏览器加载两套真实构建，并访问同一个本地 PHP 测试进程。Google 授权页及签发的身份是测试替身。

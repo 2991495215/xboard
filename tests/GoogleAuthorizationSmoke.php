@@ -88,14 +88,6 @@ $otherAuth = (new AuthService($other))->generateAuthData()['auth_data'];
 $adminAuth = (new AuthService($operator))->generateAuthData()['auth_data'];
 $password = ['password' => 'local-test-password'];
 
-check(!payload(send($passport . 'status'))['enabled'], 'Google must default to disabled');
-payload(send($admin . 'list', auth: $memberAuth), 403);
-check(!str_contains(send($admin . 'list', auth: $adminAuth)->getContent(), 'test-only-secret'), 'Admin list disclosed the secret');
-check(payload(send($admin . 'google', 'POST', ['enabled' => true], auth: $adminAuth))[0]['enabled'], 'Admin could not enable Google');
-payload(send($passport . 'start', 'POST', origin: 'https://unrelated.example'), 403);
-payload(send($account . 'start', 'POST', ['password' => 'wrong'], auth: $memberAuth), 400);
-payload(send($account . 'start', 'POST', $password, auth: $adminAuth), 409);
-
 $key = openssl_pkey_new(['private_key_bits' => 2048]);
 $rsa = openssl_pkey_get_details($key)['rsa'];
 $jwt = '';
@@ -113,17 +105,50 @@ Http::fake([
     },
 ]);
 
-$authorize = function (?string $auth = null, array $claims = [], string $code = 'test-code') use ($passport, $account, $password, $key, &$jwt, &$expectedVerifier) {
-    $start = $auth ? send($account . 'start', 'POST', $password, auth: $auth) : send($passport . 'start', 'POST');
-    $cookie = $start->headers->getCookies()[0] ?? null;
-    parse_str(parse_url(payload($start)['url'], PHP_URL_QUERY), $params);
-    check($cookie?->isSecure() && $cookie->isHttpOnly() && !$cookie->getDomain() && $cookie->getSameSite() === 'lax', 'Unsafe authorization cookie');
+$signIdentity = function (array $params, array $claims = []) use ($key, &$jwt, &$expectedVerifier) {
     check($params['code_challenge_method'] === 'S256', 'Expected PKCE S256');
     $expectedVerifier = $params['code_challenge'];
     $jwt = JWT::encode($claims + [
         'sub' => 'test-subject', 'email' => 'member@example.test', 'iss' => 'https://accounts.google.com',
         'aud' => 'test-client', 'nonce' => $params['nonce'], 'iat' => time(), 'exp' => time() + 120,
     ], $key, 'RS256', 'test-key');
+};
+
+if (in_array('--browser', $argv, true)) {
+    // Transport for the browser fixture. Never exposes a service or connects outside this process.
+    echo json_encode(compact('memberAuth', 'adminAuth', 'admin'), JSON_THROW_ON_ERROR) . PHP_EOL;
+    while ($line = fgets(STDIN)) {
+        $input = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+        if (isset($input['sign'])) {
+            $signIdentity($input['sign']);
+            echo "true\n";
+            continue;
+        }
+        $path = $input['path'];
+        check(str_starts_with($path, $passport) || str_starts_with($path, $account) || str_starts_with($path, $admin), 'Unexpected fixture endpoint');
+        $response = send($path, $input['method'], $input['data'] ?? [], $input['browser'] ?? null, $input['auth'] ?? null, $input['origin'] ?? '');
+        echo json_encode([
+            'status' => $response->getStatusCode(), 'body' => $response->getContent(),
+            'headers' => $response->headers->all(),
+        ], JSON_THROW_ON_ERROR) . PHP_EOL;
+    }
+    exit;
+}
+
+check(!payload(send($passport . 'status'))['enabled'], 'Google must default to disabled');
+payload(send($admin . 'list', auth: $memberAuth), 403);
+check(!str_contains(send($admin . 'list', auth: $adminAuth)->getContent(), 'test-only-secret'), 'Admin list disclosed the secret');
+check(payload(send($admin . 'google', 'POST', ['enabled' => true], auth: $adminAuth))[0]['enabled'], 'Admin could not enable Google');
+payload(send($passport . 'start', 'POST', origin: 'https://unrelated.example'), 403);
+payload(send($account . 'start', 'POST', ['password' => 'wrong'], auth: $memberAuth), 400);
+payload(send($account . 'start', 'POST', $password, auth: $adminAuth), 409);
+
+$authorize = function (?string $auth = null, array $claims = [], string $code = 'test-code') use ($passport, $account, $password, $signIdentity) {
+    $start = $auth ? send($account . 'start', 'POST', $password, auth: $auth) : send($passport . 'start', 'POST');
+    $cookie = $start->headers->getCookies()[0] ?? null;
+    parse_str(parse_url(payload($start)['url'], PHP_URL_QUERY), $params);
+    check($cookie?->isSecure() && $cookie->isHttpOnly() && !$cookie->getDomain() && $cookie->getSameSite() === 'lax', 'Unsafe authorization cookie');
+    $signIdentity($params, $claims);
     $callback = $passport . 'callback?' . http_build_query(['code' => $code, 'state' => $params['state']]);
     return [$cookie->getValue(), $callback];
 };
