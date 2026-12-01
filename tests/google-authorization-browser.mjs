@@ -144,8 +144,9 @@ try {
   }
   const revoked = await call({ path: '/api/v1/user/google/status', method: 'GET', auth: googleAuth });
   assert.equal(revoked.status, 403, 'Revoked Google session still worked on the server');
-  console.log('Google authorization integrated browser: PASS');
 } finally {
-  fixture.stdin.end();
   await browser.close();
+  await pending;
+  fixture.stdin.end();
 }
+console.log('Google authorization integrated browser: PASS');
