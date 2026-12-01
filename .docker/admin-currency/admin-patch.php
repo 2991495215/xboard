@@ -15,7 +15,8 @@ $previous[] = 'assets/index-zinc-admin-machine-quota-v3.js';
 $previous[] = 'assets/index-zinc-admin-machine-quota-v4.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v1.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v2.js';
-$patched = 'assets/index-zinc-admin-disposable-email-v3.js';
+$previous[] = 'assets/index-zinc-admin-disposable-email-v3.js';
+$patched = 'assets/index-zinc-admin-authorization-v1.js';
 if (!in_array($manifest['index.html']['file'] ?? '', [$entry, ...$previous, $patched], true)) {
     if ($mode === 'startup') {
         fwrite(STDERR, "Admin bundle changed; skipping ZINC currency UI patch.\n");
@@ -185,7 +186,8 @@ function zincMachineUsage({quota,settings}) {
 }
 QUOTA;
 require __DIR__ . '/disposable-email-patch.php';
-require __DIR__ . '/test-patch.php';
+require __DIR__ . (is_file(__DIR__ . '/disposable-email-test-patch.php') ? '/disposable-email-test-patch.php' : '/test-patch.php');
+require __DIR__ . '/authorization-patch.php';
 if ($mode === 'emit') {
     echo $js;
     exit;

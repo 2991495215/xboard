@@ -1,0 +1,93 @@
+<?php
+
+namespace App\Services\Auth;
+
+use Firebase\JWT\JWK;
+use Firebase\JWT\JWT;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use UnexpectedValueException;
+
+class GoogleIdentity
+{
+    public const CALLBACK = '/api/v1/passport/google/callback';
+
+    public function origin(): ?string
+    {
+        $origin = config('google_login.origin');
+        return is_string($origin) && preg_match('~^https://[a-z0-9.-]+(?::[0-9]{1,5})?$~D', $origin)
+            ? $origin : null;
+    }
+
+    public function configured(): bool
+    {
+        return $this->origin() !== null
+            && filled(config('google_login.client_id')) && filled(config('google_login.client_secret'));
+    }
+
+    public function enabled(): bool
+    {
+        return $this->configured() && (bool) admin_setting('google_login_enabled', false);
+    }
+
+    public function authorizationUrl(string $state, string $nonce, string $verifier): string
+    {
+        return 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
+            'client_id' => config('google_login.client_id'),
+            'redirect_uri' => $this->origin() . self::CALLBACK,
+            'response_type' => 'code',
+            'scope' => 'openid email',
+            'prompt' => 'select_account',
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_challenge' => JWT::urlsafeB64Encode(hash('sha256', $verifier, true)),
+            'code_challenge_method' => 'S256',
+        ], '', '&', PHP_QUERY_RFC3986);
+    }
+
+    public function subject(string $code, string $verifier, string $nonce): string
+    {
+        $token = Http::asForm()->acceptJson()->timeout(8)->withoutRedirecting()
+            ->post('https://oauth2.googleapis.com/token', [
+                'code' => $code,
+                'code_verifier' => $verifier,
+                'client_id' => config('google_login.client_id'),
+                'client_secret' => config('google_login.client_secret'),
+                'redirect_uri' => $this->origin() . self::CALLBACK,
+                'grant_type' => 'authorization_code',
+            ])->throw()->json('id_token');
+
+        if (!is_string($token) || strlen($token) > 8192) {
+            throw new UnexpectedValueException('Invalid Google identity token');
+        }
+
+        $header = json_decode(JWT::urlsafeB64Decode(explode('.', $token, 2)[0]), true);
+        $kid = $header['kid'] ?? null;
+        if (($header['alg'] ?? null) !== 'RS256' || !is_string($kid) || $kid === '' || strlen($kid) > 128) {
+            throw new UnexpectedValueException('Invalid Google signing key');
+        }
+
+        $fetchKeys = static fn () =>
+            Http::acceptJson()->timeout(8)->withoutRedirecting()
+                ->get('https://www.googleapis.com/oauth2/v3/certs')->throw()->json();
+        $keys = JWK::parseKeySet(Cache::remember('google-login:jwks', 300, $fetchKeys), 'RS256');
+        if (!isset($keys[$kid])) {
+            $freshKeys = $fetchKeys();
+            $keys = JWK::parseKeySet($freshKeys, 'RS256');
+            Cache::put('google-login:jwks', $freshKeys, 300);
+        }
+        $claims = JWT::decode($token, $keys);
+        $client = config('google_login.client_id');
+
+        if (!in_array($claims->iss ?? null, ['https://accounts.google.com', 'accounts.google.com'], true)
+            || ($claims->aud ?? null) !== $client
+            || (isset($claims->azp) && $claims->azp !== $client)
+            || !is_int($claims->exp ?? null) || !is_int($claims->iat ?? null) || $claims->iat > time()
+            || !is_string($claims->nonce ?? null) || !hash_equals($nonce, $claims->nonce)
+            || !is_string($claims->sub ?? null) || $claims->sub === '' || strlen($claims->sub) > 255) {
+            throw new UnexpectedValueException('Invalid Google identity claims');
+        }
+
+        return hash('sha256', $claims->sub);
+    }
+}

@@ -8,6 +8,8 @@ use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthService
 {
+    public const GOOGLE_TOKEN = 'google-login';
+
     private User $user;
 
     public function __construct(User $user)
@@ -15,11 +17,11 @@ class AuthService
         $this->user = $user;
     }
 
-    public function generateAuthData(): array
+    public function generateAuthData(?string $name = null): array
     {
         // Create a new Sanctum token with device info
         $token = $this->user->createToken(
-            Str::random(20), // token name (device identifier)
+            $name ?? Str::random(20), // token name (device identifier)
             ['*'], // abilities
             now()->addYear() // expiration
         );
@@ -60,7 +62,7 @@ class AuthService
         
         $tokenable = $accessToken?->tokenable;
         
-        return $tokenable instanceof User ? $tokenable : null;
+        return $tokenable instanceof User ? $tokenable->withAccessToken($accessToken) : null;
     }
 
     /**
@@ -71,17 +73,18 @@ class AuthService
      */
     public static function decryptAuthData(string $authorization): ?array
     {
-        $user = self::findUserByBearerToken($authorization);
-        
-        if (!$user) {
+        $token = PersonalAccessToken::findToken(str_replace('Bearer ', '', $authorization));
+        $user = $token?->tokenable;
+
+        if (!$user instanceof User) {
             return null;
         }
         
         return [
             'id' => $user->id,
             'email' => $user->email,
-            'is_admin' => (bool)$user->is_admin,
-            'is_staff' => (bool)$user->is_staff
+            'is_admin' => $token->name !== self::GOOGLE_TOKEN && (bool)$user->is_admin,
+            'is_staff' => $token->name !== self::GOOGLE_TOKEN && (bool)$user->is_staff
         ];
     }
 }

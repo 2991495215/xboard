@@ -55,6 +55,7 @@ COPY .docker/caddy/Caddyfile /etc/caddy/Caddyfile
 COPY .docker/php/zz-xboard.ini /usr/local/etc/php/conf.d/zz-xboard.ini
 
 RUN composer install --no-cache --no-dev --no-security-blocking \
+    && php .docker/admin-currency/admin-patch.php apply public/assets/admin \
     && php artisan storage:link \
     && chown -R www:www /www \
     && chmod -R 775 /www \

@@ -64,13 +64,14 @@ class User extends Authenticatable
     use HasApiTokens;
     protected $table = 'v2_user';
     protected $dateFormat = 'U';
-    protected $guarded = ['id'];
+    protected $guarded = ['id', 'google_subject', 'google_binding_version'];
     protected $casts = [
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',
         'banned' => 'boolean',
         'is_admin' => 'boolean',
         'is_staff' => 'boolean',
+        'google_binding_version' => 'integer',
         'remind_expire' => 'boolean',
         'remind_traffic' => 'boolean',
         'commission_auto_check' => 'boolean',
@@ -78,7 +79,7 @@ class User extends Authenticatable
         'next_reset_at' => 'timestamp',
         'last_reset_at' => 'timestamp',
     ];
-    protected $hidden = ['password'];
+    protected $hidden = ['password', 'google_subject', 'google_binding_version'];
 
     public const COMMISSION_TYPE_SYSTEM = 0;
     public const COMMISSION_TYPE_PERIOD = 1;

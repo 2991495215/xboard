@@ -1,0 +1,187 @@
+<?php
+
+// Run in an isolated process: DB_CONNECTION=sqlite DB_DATABASE=:memory: CACHE_DRIVER=array php tests/GoogleAuthorizationSmoke.php
+require __DIR__ . '/../vendor/autoload.php';
+$app = require __DIR__ . '/../bootstrap/app.php';
+
+use App\Models\User;
+use App\Services\Auth\LoginService;
+use App\Services\AuthService;
+use App\Utils\Helper;
+use Firebase\JWT\JWT;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Http;
+
+if (getenv('DB_CONNECTION') !== 'sqlite' || getenv('DB_DATABASE') !== ':memory:' || getenv('CACHE_DRIVER') !== 'array') {
+    throw new RuntimeException('The Google authorization test requires disposable SQLite and cache.');
+}
+
+$app->make(Kernel::class)->bootstrap();
+set_exception_handler(static function (Throwable $error): void {
+    fwrite(STDERR, (string) $error . PHP_EOL);
+    exit(1);
+});
+config([
+    'app.debug' => true,
+    'database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'database.connections.sqlite.url' => null,
+    'cache.stores.redis' => ['driver' => 'array'], 'cache.default' => 'array',
+    'google_login.origin' => 'https://test.example', 'google_login.client_id' => 'test-client',
+    'google_login.client_secret' => 'test-only-secret',
+]);
+$app['db']->purge('sqlite');
+app('cache')->forgetDriver('redis');
+$app->forgetScopedInstances();
+
+foreach (['2023_03_19_000000_create_v2_tables', '2019_12_14_000001_create_personal_access_tokens_table',
+    '2025_01_18_140511_create_plugins_table', '2026_03_11_000001_replace_v2_log_with_admin_audit_log',
+    '2026_12_01_000001_add_google_subject_to_users'] as $file) {
+    (require __DIR__ . '/../database/migrations/' . $file . '.php')->up();
+}
+require __DIR__ . '/../database/migrations/2023_08_14_221234_create_v2_settings_table.php';
+(new CreateV2SettingsTable())->up();
+require __DIR__ . '/../database/migrations/2025_06_21_000003_add_traffic_reset_fields_to_users.php';
+(new AddTrafficResetFieldsToUsers())->up();
+
+function check(bool $condition, string $message): void
+{
+    if (!$condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+function user(string $email, array $attributes = []): User
+{
+    return User::query()->create($attributes + [
+        'email' => $email, 'password' => password_hash('local-test-password', PASSWORD_DEFAULT),
+        'uuid' => Helper::guid(true), 'token' => Helper::guid(true),
+    ]);
+}
+
+function send(string $path, string $method = 'GET', array $data = [], ?string $browser = null, ?string $auth = null, string $origin = 'https://test.example')
+{
+    Auth::forgetGuards();
+    $request = Request::create('https://test.example' . $path, $method, $data,
+        $browser === null ? [] : ['__Host-xboard-google' => $browser], [], [
+            'HTTP_ACCEPT' => 'application/json', 'HTTP_ORIGIN' => $origin, 'HTTP_AUTHORIZATION' => $auth ?? '',
+        ]);
+    return app(HttpKernel::class)->handle($request);
+}
+
+function payload($response, int $status = 200): mixed
+{
+    $json = json_decode($response->getContent(), true);
+    check($response->getStatusCode() === $status, 'Unexpected HTTP status: ' . $response->getStatusCode() . ' expected ' . $status . ': ' . ($json['message'] ?? ''));
+    return $json['data'] ?? null;
+}
+
+$passport = '/api/v1/passport/google/';
+$account = '/api/v1/user/google/';
+$admin = '/api/v2/' . admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key')))) . '/authorization/';
+$member = user('member@example.test');
+$other = user('other@example.test');
+$operator = user('admin@example.test', ['is_admin' => 1]);
+$memberAuth = (new AuthService($member))->generateAuthData()['auth_data'];
+$otherAuth = (new AuthService($other))->generateAuthData()['auth_data'];
+$adminAuth = (new AuthService($operator))->generateAuthData()['auth_data'];
+$password = ['password' => 'local-test-password'];
+
+check(!payload(send($passport . 'status'))['enabled'], 'Google must default to disabled');
+payload(send($admin . 'list', auth: $memberAuth), 403);
+check(!str_contains(send($admin . 'list', auth: $adminAuth)->getContent(), 'test-only-secret'), 'Admin list disclosed the secret');
+check(payload(send($admin . 'google', 'POST', ['enabled' => true], auth: $adminAuth))[0]['enabled'], 'Admin could not enable Google');
+payload(send($passport . 'start', 'POST', origin: 'https://unrelated.example'), 403);
+payload(send($account . 'start', 'POST', ['password' => 'wrong'], auth: $memberAuth), 400);
+payload(send($account . 'start', 'POST', $password, auth: $adminAuth), 409);
+
+$key = openssl_pkey_new(['private_key_bits' => 2048]);
+$rsa = openssl_pkey_get_details($key)['rsa'];
+$jwt = '';
+$expectedVerifier = '';
+Http::preventStrayRequests();
+Http::fake([
+    'https://www.googleapis.com/oauth2/v3/certs' => Http::response(['keys' => [[
+        'kid' => 'test-key', 'kty' => 'RSA', 'alg' => 'RS256',
+        'n' => JWT::urlsafeB64Encode($rsa['n']), 'e' => JWT::urlsafeB64Encode($rsa['e']),
+    ]]]),
+    'https://oauth2.googleapis.com/token' => function ($request) use (&$jwt, &$expectedVerifier) {
+        check($request['redirect_uri'] === 'https://test.example/api/v1/passport/google/callback', 'Wrong code exchange callback');
+        check($expectedVerifier === JWT::urlsafeB64Encode(hash('sha256', $request['code_verifier'], true)), 'Wrong PKCE verifier');
+        return Http::response(['id_token' => $jwt]);
+    },
+]);
+
+$authorize = function (?string $auth = null, array $claims = [], string $code = 'test-code') use ($passport, $account, $password, $key, &$jwt, &$expectedVerifier) {
+    $start = $auth ? send($account . 'start', 'POST', $password, auth: $auth) : send($passport . 'start', 'POST');
+    $cookie = $start->headers->getCookies()[0] ?? null;
+    parse_str(parse_url(payload($start)['url'], PHP_URL_QUERY), $params);
+    check($cookie?->isSecure() && $cookie->isHttpOnly() && !$cookie->getDomain() && $cookie->getSameSite() === 'lax', 'Unsafe authorization cookie');
+    check($params['code_challenge_method'] === 'S256', 'Expected PKCE S256');
+    $expectedVerifier = $params['code_challenge'];
+    $jwt = JWT::encode($claims + [
+        'sub' => 'test-subject', 'email' => 'member@example.test', 'iss' => 'https://accounts.google.com',
+        'aud' => 'test-client', 'nonce' => $params['nonce'], 'iat' => time(), 'exp' => time() + 120,
+    ], $key, 'RS256', 'test-key');
+    $callback = $passport . 'callback?' . http_build_query(['code' => $code, 'state' => $params['state']]);
+    return [$cookie->getValue(), $callback];
+};
+
+[$browser, $callback] = $authorize();
+check(str_ends_with(send($callback)->headers->get('Location'), 'google=error'), 'Callback accepted without initiating browser');
+check(str_ends_with(send($callback, browser: $browser)->headers->get('Location'), 'google=ready'), 'Valid callback rejected');
+payload(send($passport . 'finish', 'POST', browser: $browser), 403);
+check($member->fresh()->google_subject === null && User::query()->count() === 3, 'Email match enrolled or signed in an unbound user');
+
+foreach ([['nonce' => 'wrong'], ['aud' => 'another-app'], ['iss' => 'https://unrelated.example'], ['exp' => time() - 60]] as $wrong) {
+    [$browser, $callback] = $authorize(claims: $wrong);
+    check(str_ends_with(send($callback, browser: $browser)->headers->get('Location'), 'google=error'), 'Invalid Google identity claims accepted');
+}
+
+[$browser, $callback] = $authorize($memberAuth);
+check(str_ends_with(send($callback, browser: $browser)->headers->get('Location'), '/#/profile?google=ready'), 'Bind callback went to wrong page');
+check(str_ends_with(send($callback, browser: $browser)->headers->get('Location'), 'google=error'), 'Callback replay accepted');
+payload(send($account . 'finish', 'POST', browser: $browser, auth: $otherAuth), 403);
+check(payload(send($account . 'finish', 'POST', browser: $browser, auth: $memberAuth)) === true, 'Valid bind rejected');
+payload(send($account . 'finish', 'POST', browser: $browser, auth: $memberAuth), 403);
+check(!array_key_exists('google_subject', $member->fresh()->toArray()), 'Binding identifier disclosed in user response');
+
+[$browser, $callback] = $authorize($otherAuth);
+send($callback, browser: $browser);
+payload(send($account . 'finish', 'POST', browser: $browser, auth: $otherAuth), 409);
+
+$member->fresh()->forceFill(['banned' => true])->save();
+[$browser, $callback] = $authorize();
+send($callback, browser: $browser);
+payload(send($passport . 'finish', 'POST', browser: $browser), 403);
+$member->fresh()->forceFill(['banned' => false])->save();
+[$browser, $callback] = $authorize();
+send($callback, browser: $browser);
+$googleAuth = payload(send($passport . 'finish', 'POST', browser: $browser))['auth_data'];
+check(AuthService::findUserByBearerToken($googleAuth)?->id === $member->id, 'Google did not sign in the linked account');
+check(app(LoginService::class)->generateQuickLoginUrl(AuthService::findUserByBearerToken($googleAuth)) === null,
+    'Google session can issue an unrestricted quick-login link');
+
+[$pendingBrowser, $pendingCallback] = $authorize();
+send($pendingCallback, browser: $pendingBrowser);
+payload(send($account . 'unlink', 'POST', $password, auth: $memberAuth));
+[$browser, $callback] = $authorize($memberAuth);
+send($callback, browser: $browser);
+payload(send($account . 'finish', 'POST', browser: $browser, auth: $memberAuth));
+payload(send($passport . 'finish', 'POST', browser: $pendingBrowser), 403);
+[$browser, $callback] = $authorize();
+send($callback, browser: $browser);
+$googleAuth = payload(send($passport . 'finish', 'POST', browser: $browser))['auth_data'];
+
+$member->fresh()->forceFill(['is_admin' => true])->save();
+payload(send($admin . 'list', auth: $googleAuth), 403);
+payload(send($admin . 'google', 'POST', ['enabled' => false], auth: $adminAuth));
+check(!payload(send($passport . 'status'))['enabled'], 'Admin could not disable Google');
+payload(send($passport . 'start', 'POST'), 403);
+check(payload(send($account . 'unlink', 'POST', $password, auth: $googleAuth))['current_session_revoked'], 'Unlink did not revoke Google session');
+check(!AuthService::findUserByBearerToken($googleAuth) && AuthService::findUserByBearerToken($memberAuth), 'Unlink failed to isolate Google sessions');
+check($member->fresh()->google_subject === null, 'Unlink left the connection in the database');
+check(app(LoginService::class)->login($member->email, $password['password'])[0], 'Password fallback did not work');
+
+echo "Google authorization smoke: PASS\n";

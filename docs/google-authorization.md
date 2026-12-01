@@ -1,0 +1,14 @@
+# Google 登录
+
+后台入口：系统管理 → 第三方授权。默认关闭。
+
+1. 在 Google Cloud 创建专用的 **Web application** OAuth 客户端。测试环境使用另一个客户端。
+2. 在服务端设置 `GOOGLE_LOGIN_ORIGIN`、`GOOGLE_LOGIN_CLIENT_ID` 和 `GOOGLE_LOGIN_CLIENT_SECRET`。Origin 只填 HTTPS 入口（例如 `https://net.zinc.run`），不加路径或末尾斜杠。不要复用其他应用的 Client Secret。
+3. 在 Google 登记后台列表显示的回调地址。生产地址为 `https://net.zinc.run/api/v1/passport/google/callback`。关闭回调路径的 CDN 缓存，并让访问日志省略回调的查询参数。
+4. 部署 XBoard 及配套 EZ_THEME 构建，运行数据库迁移。在隔离环境确认真实绑定、登录、已绑定账号解绑和密码登录，然后在后台开启。
+
+Google 登录只显示在配置的站点。用户先登录本站，在个人中心用当前密码确认绑定。在 Google 验证后，通过稳定的账号 ID 查找绑定；同邮箱不自动关联，也不创建新用户。管理员和员工只能用现有登录方式。
+
+关闭开关会停止新的 Google 登录和绑定，并保留已有绑定。用户仍可以解绑。解绑会撤销这个账号通过 Google 签发的本站会话，保留密码登录会话。服务端不持久保存 Google ID token、访问令牌或刷新令牌。
+
+回归验证：使用隔离 SQLite 与缓存运行 `tests/GoogleAuthorizationSmoke.php`。后台浏览器验证使用 `tests/admin-google-authorization.mjs`，传入用 `admin-patch.php apply` 生成的临时静态目录。EZ_THEME 的生产包浏览器回归包含授权的 UI 模拟流程。
