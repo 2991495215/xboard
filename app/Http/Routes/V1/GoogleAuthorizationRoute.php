@@ -14,6 +14,7 @@ class GoogleAuthorizationRoute
             $router->post('start', [GoogleController::class, 'start']);
             $router->get('callback', [GoogleController::class, 'callback']);
             $router->post('finish', [GoogleController::class, 'finish']);
+            $router->post('complete', [GoogleController::class, 'complete']);
         });
 
         $router->group(['prefix' => 'user/google', 'middleware' => ['user', 'throttle:10,1,google-account']], function ($router) {

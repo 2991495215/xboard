@@ -8,11 +8,13 @@ use App\Models\User;
 use App\Services\Auth\LoginService;
 use App\Services\AuthService;
 use App\Utils\Helper;
+use App\Utils\CacheKey;
 use Firebase\JWT\JWT;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 if (getenv('DB_CONNECTION') !== 'sqlite' || getenv('DB_DATABASE') !== ':memory:' || getenv('CACHE_DRIVER') !== 'array') {
@@ -106,6 +108,7 @@ Http::fake([
         check($expectedVerifier === JWT::urlsafeB64Encode(hash('sha256', $request['code_verifier'], true)), 'Wrong PKCE verifier');
         return Http::response(['id_token' => $jwt]);
     },
+    'https://challenges.cloudflare.com/turnstile/v0/siteverify' => fn ($request) => Http::response(['success' => $request['response'] === 'test-captcha']),
 ]);
 
 $signIdentity = function (array $params, array $claims = []) use ($key, &$jwt, &$expectedVerifier, &$expectedCallback) {
@@ -155,8 +158,8 @@ payload(send($passport . 'callback', site: 'https://unrelated.example', ip: $hos
 payload(send($account . 'start', 'POST', ['password' => 'wrong'], auth: $memberAuth), 400);
 payload(send($account . 'start', 'POST', $password, auth: $adminAuth), 409);
 
-$authorize = function (?string $auth = null, array $claims = [], string $site = 'https://test.example', string $ip = '203.0.113.10') use ($passport, $account, $password, $signIdentity) {
-    $start = $auth ? send($account . 'start', 'POST', $password, auth: $auth, site: $site, ip: $ip) : send($passport . 'start', 'POST', site: $site, ip: $ip);
+$authorize = function (?string $auth = null, array $claims = [], string $site = 'https://test.example', string $ip = '203.0.113.10', bool $allowSignup = false) use ($passport, $account, $password, $signIdentity) {
+    $start = $auth ? send($account . 'start', 'POST', $password, auth: $auth, site: $site, ip: $ip) : send($passport . 'start', 'POST', ['allow_signup' => $allowSignup], site: $site, ip: $ip);
     $cookie = $start->headers->getCookies()[0] ?? null;
     parse_str(parse_url(payload($start)['url'], PHP_URL_QUERY), $params);
     check($params['redirect_uri'] === $site . $passport . 'callback', 'Wrong authorization callback');
@@ -234,5 +237,45 @@ check(payload(send($account . 'unlink', 'POST', $password, auth: $googleAuth))['
 check(!AuthService::findUserByBearerToken($googleAuth) && AuthService::findUserByBearerToken($memberAuth), 'Unlink failed to isolate Google sessions');
 check($member->fresh()->google_subject === null, 'Unlink left the connection in the database');
 check(app(LoginService::class)->login($member->email, $password['password'])[0], 'Password fallback did not work');
+
+admin_setting(['google_login_enabled' => true, 'google_enrollment_enabled' => true, 'captcha_enable' => 1, 'captcha_type' => 'turnstile', 'email_verify' => 1]);
+$ip = '203.0.113.20';
+$enroll = function (array $claims) use ($authorize, $passport, $ip) {
+    [$browser, $callback] = $authorize(claims: $claims + ['email_verified' => true], ip: $ip, allowSignup: true);
+    send($callback, browser: $browser, ip: $ip);
+    return [$browser, send($passport . 'finish', 'POST', browser: $browser, ip: $ip)];
+};
+$complete = fn ($browser, $data = [], $site = 'https://test.example') => send($passport . 'complete', 'POST', $data, browser: $browser, site: $site, ip: $ip);
+$captcha = ['turnstile_token' => 'test-captcha'];
+[$browser, $stage] = $enroll(['sub' => 'new-gmail', 'email' => 'new@gmail.com']);
+$stage = payload($stage);
+check($stage['next'] === 'signup' && !$stage['email_code'] && $stage['captcha'], 'Gmail enrollment requested the wrong verification');
+payload($complete($browser), 400);
+payload($complete($browser, $captcha, $origins[1]), 403);
+$newUser = AuthService::findUserByBearerToken(payload($complete($browser, $captcha + ['email' => 'fake@gmail.com']))['auth_data']);
+check($newUser?->email === 'new@gmail.com' && $newUser->google_subject === hash('sha256', 'new-gmail') && !$newUser->is_admin, 'Signup did not use the verified identity');
+payload($complete($browser, $captcha), 403);
+
+[$browser, $stage] = $enroll(['sub' => 'existing-site-user', 'email' => $other->email]);
+check(payload($stage)['next'] === 'link' && $other->fresh()->google_subject === null, 'Existing account bypassed verification');
+payload($complete($browser, ['password' => 'wrong']), 400);
+$linkedUser = AuthService::findUserByBearerToken(payload($complete($browser, $password))['auth_data']);
+check($linkedUser?->id === $other->id, 'Enrollment did not reuse the existing account');
+[, $stage] = $enroll(['sub' => 'admin-claim', 'email' => $operator->email]);
+payload($stage, 403);
+
+admin_setting(['email_verify' => 0, 'invite_force' => 1]);
+[$browser, $stage] = $enroll(['sub' => 'external', 'email' => 'external@example.test']);
+$stage = payload($stage);
+check($stage['email_code'] && $stage['invite'], 'External email verification or invitation was skipped');
+payload($complete($browser, $captcha), 422);
+admin_setting(['invite_force' => 0]);
+payload($complete($browser, $captcha), 422);
+Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', 'external@example.test'), 123456, 300);
+$verified = AuthService::findUserByBearerToken(payload($complete($browser, $captcha + ['email_code' => '123456']))['auth_data']);
+check($verified?->email === 'external@example.test', 'Site-verified external email could not enroll');
+admin_setting(['stop_register' => 1]);
+[, $stage] = $enroll(['sub' => 'closed', 'email' => 'closed@gmail.com']);
+check(payload($stage)['next'] === 'closed' && !User::byEmail('closed@gmail.com')->exists(), 'Closed site created a new account');
 
 echo "Google authorization smoke: PASS\n";

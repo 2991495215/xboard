@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Auth\GoogleIdentity;
 use App\Services\Auth\LoginService;
+use App\Services\Auth\RegisterService;
 use App\Services\AuthService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -21,7 +22,8 @@ class GoogleController extends Controller
 
     public function status(Request $request)
     {
-        return $this->success($this->state($request))->header('Cache-Control', 'no-store');
+        return $this->success($this->state($request) + ['signup' => $this->enrollmentEnabled()
+            && !admin_setting('stop_register', false)])->header('Cache-Control', 'no-store');
     }
 
     public function account(Request $request)
@@ -73,6 +75,7 @@ class GoogleController extends Controller
             'session' => $user?->currentAccessToken()?->id,
             'password' => $user ? hash('sha256', $verified->password) : null,
             'version' => $user?->google_binding_version,
+            'allow_signup' => !$user && $request->boolean('allow_signup'),
         ], 600);
 
         return $this->success(['url' => $this->google->authorizationUrl($origin, $state, $nonce, $verifier)])
@@ -97,11 +100,14 @@ class GoogleController extends Controller
 
         if ($flow && $this->google->enabled() && is_string($code) && $code !== '' && strlen($code) <= 2048) {
             try {
-                $subject = $this->google->subject($origin, $code, $flow['verifier'], $flow['nonce']);
+                $identity = $this->google->identity($origin, $code, $flow['verifier'], $flow['nonce']);
+                $subject = $identity['subject'];
                 $binding = $flow['user'] === null ? User::where('google_subject', $subject)->first(['id', 'google_binding_version']) : null;
                 Cache::put('google-login:result:' . $browser, [
                     'origin' => $origin,
                     'subject' => $subject,
+                    'identity' => $flow['user'] === null && !$binding ? $identity : null,
+                    'allow_signup' => $flow['allow_signup'] ?? false,
                     'user' => $flow['user'],
                     'session' => $flow['session'],
                     'password' => $flow['password'],
@@ -142,6 +148,9 @@ class GoogleController extends Controller
         $response = $this->fail([403, 'Google account is not linked or authorization expired.']);
 
         if ($result) {
+            if (!$user && !$result['account'] && $this->enrollmentEnabled()) {
+                return $this->prepareEnrollment($request, $browser, $result['identity'] ?? null, $result['allow_signup'] ?? false);
+            }
             try {
                 $response = DB::transaction(function () use ($result, $user, $response) {
                     $query = User::query()->lockForUpdate();
@@ -172,6 +181,104 @@ class GoogleController extends Controller
         }
 
         return $response->header('Cache-Control', 'no-store')->cookie($this->cookie('', -1));
+    }
+
+    private function prepareEnrollment(Request $request, string $browser, ?array $identity, bool $allowSignup)
+    {
+        $email = User::normalizeEmail($identity['email'] ?? '');
+        $invalid = validator(['email' => $email], ['email' => 'required|email:strict|max:64'])->fails();
+        $account = $invalid ? null : User::byEmail($email)->first();
+        if ($invalid || ($account && (!$identity['verified'] || !$this->eligible($account) || $account->google_subject !== null))) {
+            return $this->fail([403, 'Google cannot be connected to this account.'])->header('Cache-Control', 'no-store');
+        }
+
+        $captcha = (bool) admin_setting('captcha_enable', false);
+        if (!$account && (!$allowSignup || admin_setting('stop_register', false) || ($captcha && admin_setting('captcha_type') !== 'turnstile'))) {
+            return $this->success(['next' => admin_setting('stop_register', false) ? 'closed' : 'manual'])
+                ->header('Cache-Control', 'no-store')->cookie($this->cookie('', -1));
+        }
+
+        Cache::put('google-login:enroll:' . $browser, [
+            'origin' => $request->getSchemeAndHttpHost(), 'identity' => array_replace($identity, ['email' => $email]),
+            'account' => $account?->id, 'version' => $account?->google_binding_version,
+        ], 600);
+
+        return $this->success($account ? ['next' => 'link', 'email' => $email] : [
+            'next' => 'signup', 'email' => $email, 'email_code' => !$identity['owns_email'],
+            'invite' => (bool) admin_setting('invite_force', false), 'captcha' => $captcha,
+        ])->header('Cache-Control', 'no-store')->cookie($this->cookie($browser, 600));
+    }
+
+    public function complete(Request $request, RegisterService $register)
+    {
+        $expired = $this->fail([403, 'Google authorization expired.'], ['reason' => 'expired']);
+        $browser = $this->browser($request);
+        if (!$this->state($request)['enabled'] || !$this->enrollmentEnabled() || !$this->sameOrigin($request) || !$browser) {
+            return $expired->header('Cache-Control', 'no-store');
+        }
+        $request->validate([
+            'password' => 'nullable|string|max:256', 'email_code' => 'nullable|digits:6',
+            'invite_code' => 'nullable|string|max:128', 'turnstile_token' => 'nullable|string|max:2048',
+        ]);
+
+        $key = 'google-login:enroll:' . $browser;
+        $response = Cache::lock($key . ':lock', 60)->get(function () use ($request, $register, $key, $expired) {
+            $flow = Cache::get($key);
+            if (!$flow || $flow['origin'] !== $request->getSchemeAndHttpHost()) {
+                return $expired;
+            }
+            $identity = $flow['identity'];
+            $ipLock = $flow['account'] === null ? Cache::lock('google-login:register-ip:' . hash('sha256', $request->ip() ?? ''), 60) : null;
+            if ($ipLock && !$ipLock->get()) {
+                return $this->fail([429, 'Another registration is in progress. Try again.']);
+            }
+            try {
+                $response = DB::transaction(function () use ($request, $register, $flow, $identity, $expired) {
+                    if ($flow['account'] !== null) {
+                        $password = $request->input('password');
+                        if (!is_string($password) || $password === '') {
+                            return $this->fail([422, 'Enter your current password.']);
+                        }
+                        [$ok, $verified] = $this->login->verifyPassword($identity['email'], $password);
+                        if (!$ok) {
+                            return $this->fail($verified);
+                        }
+                        $account = User::query()->lockForUpdate()->find($flow['account']);
+                        if (!$account || !$this->eligible($account) || $verified->id !== $account->id
+                            || $account->email !== $identity['email'] || $account->google_subject !== null
+                            || $account->google_binding_version !== $flow['version'] || !hash_equals($account->password, $verified->password)) {
+                            return $expired;
+                        }
+                        $account->google_subject = $identity['subject'];
+                        $account->google_binding_version++;
+                        $account->save();
+                    } else {
+                        [$ok, $account] = $register->register($request, $identity);
+                        if (!$ok) {
+                            return $this->fail($account);
+                        }
+                    }
+                    [$ok, $data] = $this->login->completeLogin($account);
+                    return $ok ? $this->success((new AuthService($data))->generateAuthData(AuthService::GOOGLE_TOKEN)) : $this->fail($data);
+                });
+            } catch (UniqueConstraintViolationException) {
+                return $this->fail([409, 'The email or Google account is already registered. Start again.'], ['reason' => 'expired']);
+            } finally {
+                $ipLock?->release();
+            }
+
+            if ($response->getStatusCode() === 200) {
+                Cache::forget($key);
+                $response->cookie($this->cookie('', -1));
+            }
+            return $response;
+        });
+        return ($response ?: $this->fail([409, 'Authorization is already in progress.']))->header('Cache-Control', 'no-store');
+    }
+
+    private function enrollmentEnabled(): bool
+    {
+        return (bool) admin_setting('google_enrollment_enabled', false);
     }
 
     public function unlink(Request $request)

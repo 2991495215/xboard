@@ -49,7 +49,7 @@ class GoogleIdentity
         ], '', '&', PHP_QUERY_RFC3986);
     }
 
-    public function subject(string $origin, string $code, string $verifier, string $nonce): string
+    public function identity(string $origin, string $code, string $verifier, string $nonce): array
     {
         $token = Http::asForm()->acceptJson()->timeout(8)->withoutRedirecting()
             ->post('https://oauth2.googleapis.com/token', [
@@ -92,6 +92,14 @@ class GoogleIdentity
             throw new UnexpectedValueException('Invalid Google identity claims');
         }
 
-        return hash('sha256', $claims->sub);
+        $email = is_string($claims->email ?? null) && strlen($claims->email) <= 254 ? $claims->email : null;
+        $verified = ($claims->email_verified ?? null) === true;
+        return [
+            'subject' => hash('sha256', $claims->sub),
+            'email' => $email,
+            'verified' => $verified,
+            'owns_email' => $verified && $email !== null && (str_ends_with(strtolower($email), '@gmail.com')
+                || (is_string($claims->hd ?? null) && $claims->hd !== '')),
+        ];
     }
 }
