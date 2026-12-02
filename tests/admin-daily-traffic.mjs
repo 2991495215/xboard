@@ -76,6 +76,10 @@ try {
   assert.deepEqual(await details.getByRole('rowheader').allTextContents(), ['0.10×', '2.00×']);
   assert.deepEqual(await details.getByRole('columnheader').allTextContents(), ['倍率', ...columns]);
   assert.deepEqual(await details.getByRole('cell').allTextContents(), ['10 KB', '20 KB', '30 KB', '3 KB', '1 KB', '2 KB', '3 KB', '6 KB']);
+  const scroll = dialog.getByRole('region', { name: '流量使用记录' });
+  assert.equal(await scroll.evaluate(el => getComputedStyle(el).scrollbarWidth), 'none');
+  await scroll.press('End');
+  await page.waitForFunction(() => document.querySelector('[role="region"][aria-label="流量使用记录"]').scrollTop > 0);
   const next = dialog.getByRole('button', { name: '下一页' });
   assert((await next.boundingBox()).y + (await next.boundingBox()).height < 660);
   const bounds = await dialog.boundingBox();

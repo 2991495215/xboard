@@ -19,7 +19,8 @@ $previous[] = 'assets/index-zinc-admin-disposable-email-v3.js';
 $previous[] = 'assets/index-zinc-admin-authorization-v1.js';
 $previous[] = 'assets/index-zinc-admin-daily-traffic-v1.js';
 $previous[] = 'assets/index-zinc-admin-daily-traffic-v2.js';
-$patched = 'assets/index-zinc-admin-daily-traffic-v3.js';
+$previous[] = 'assets/index-zinc-admin-daily-traffic-v3.js';
+$patched = 'assets/index-zinc-admin-daily-traffic-v4.js';
 if (!in_array($manifest['index.html']['file'] ?? '', [$entry, ...$previous, $patched], true)) {
     if ($mode === 'startup') {
         fwrite(STDERR, "Admin bundle changed; skipping ZINC currency UI patch.\n");
@@ -237,7 +238,7 @@ function E8t({user_id, dialogTrigger}) {
                 Q.jsx(xtt, {variant: 'outline', size: 'sm', onClick: () => refetch(), children: tr('重试', 'Retry')})
             ]}) :
             !data?.data?.length ? Q.jsx('p', {className: 'py-6 text-center text-sm text-muted-foreground', children: t('trafficRecord.noRecords')}) :
-            Q.jsx('div', {className: 'overflow-auto rounded-md border', style: {height: '55dvh', scrollbarGutter: 'stable'}, children:
+            Q.jsx('div', {className: 'overflow-auto rounded-md border', role: 'region', 'aria-label': t('trafficRecord.title'), tabIndex: 0, style: {height: '55dvh', scrollbarWidth: 'none'}, children:
                 Q.jsxs('table', {className: 'w-full text-sm', style: {tableLayout: 'fixed', minWidth: '30rem'}, children: [thead(tr('日期', 'Date')), ...data.data.map(day => {
                     const lines = day.records.map(row => {
                         const rate = Number(row.server_rate), u = Number(row.u), d = Number(row.d);
