@@ -17,7 +17,8 @@ $previous[] = 'assets/index-zinc-admin-disposable-email-v1.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v2.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v3.js';
 $previous[] = 'assets/index-zinc-admin-captcha-scope-v1.js';
-$patched = 'assets/index-zinc-admin-captcha-bottom-v1.js';
+$previous[] = 'assets/index-zinc-admin-captcha-bottom-v1.js';
+$patched = 'assets/index-zinc-admin-traffic-user-details-v1.js';
 if (!in_array($manifest['index.html']['file'] ?? '', [$entry, ...$previous, $patched], true)) {
     if ($mode === 'startup') {
         fwrite(STDERR, "Admin bundle changed; skipping ZINC currency UI patch.\n");
@@ -189,6 +190,23 @@ QUOTA;
 require __DIR__ . '/disposable-email-patch.php';
 require __DIR__ . '/test-patch.php';
 require __DIR__ . '/captcha-scope-patch.php';
+// Reuse the read-only user dialog; fetch the exact ranking user only when opened.
+$replace('function R8t({user:e,trigger:t}){const{t:n}=jy("user"),[i,r]=z.useState(e);return z.useEffect(()=>{r(e)},[e]),Q.jsxs(htt,{children:', <<<'JS'
+function R8t({user:e,trigger:t,lookupId:zincId}){
+    const {t:n,i18n:zincI18n}=jy("user"), [zincOpen,zincSetOpen]=z.useState(false);
+    const zincUser=pC({queryKey:["zincTrafficRankUser",zincId],enabled:!!zincId&&zincOpen,retry:false,queryFn:async()=>{
+        const result=await oT({current:1,pageSize:1,filter:[{id:"id",value:[zincId]}]});
+        return result?.data?.find(user=>String(user.id)===zincId)??null;
+    }});
+    const i=zincId?zincUser.data:e;
+    return Q.jsxs(htt,{...(zincId?{open:zincOpen,onOpenChange:zincSetOpen}:{}),children:
+JS);
+$replace('Q.jsxs(ptt,{className:"max-w-xl",children:[Q.jsxs(mtt,{className:"space-y-2",children:[Q.jsx(_tt,{className:"text-lg font-medium",children:n("dialog.title")})', <<<'JS'
+Q.jsxs(ptt,{className:"max-w-xl",children:!i?Q.jsxs(mtt,{children:[Q.jsx(_tt,{children:n("dialog.title")}),Q.jsx("p",{role:"status",children:zincUser.isPending?n("common:loading"):zincUser.isError?n("common:http.unknownError"):n("dialog.missingUser",{defaultValue:zincI18n.language?.startsWith("zh")?"用户已不存在。":"User no longer exists."})})]}):[Q.jsxs(mtt,{className:"space-y-2",children:[Q.jsx(_tt,{className:"text-lg font-medium",children:n("dialog.title")})
+JS);
+$replace('children:m.map(e=>Q.jsx(Zot,{children:Q.jsxs(Yot,{children:[Q.jsx(Xot,{asChild:!0,children:Q.jsx("div",{className:"flex cursor-pointer items-center justify-between space-x-2 rounded-lg bg-muted/50 p-2 transition-colors hover:bg-muted/70",children:Q.jsxs("div",{className:"min-w-0 flex-1",children:[Q.jsxs("div",{className:"flex items-center justify-between",children:[Q.jsx("span",{className:"truncate text-sm font-medium",children:e.name}),', <<<'JS'
+children:m.map(e=>Q.jsx(Zot,{children:Q.jsxs(Yot,{children:[Q.jsx(Xot,{asChild:!0,children:Q.jsx("div",{className:"flex items-center justify-between space-x-2 rounded-lg bg-muted/50 p-2 transition-colors hover:bg-muted/70",children:Q.jsxs("div",{className:"min-w-0 flex-1",children:[Q.jsxs("div",{className:"flex items-center justify-between",children:[Q.jsx(R8t,{lookupId:String(e.id),trigger:Q.jsx("button",{type:"button",className:"min-w-0 truncate rounded-sm text-left text-sm font-medium hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring",children:e.name})}),
+JS);
 if ($mode === 'emit') {
     echo $js;
     exit;
