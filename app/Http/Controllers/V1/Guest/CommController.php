@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\V1\Guest;
 
 use App\Http\Controllers\Controller;
+use App\Services\CaptchaService;
 use App\Services\Plugin\HookManager;
 use App\Utils\Dict;
 use App\Utils\Helper;
@@ -10,7 +11,7 @@ use Illuminate\Support\Facades\Http;
 
 class CommController extends Controller
 {
-    public function config()
+    public function config(CaptchaService $captcha)
     {
         $data = [
             'tos_url' => admin_setting('tos_url'),
@@ -22,6 +23,9 @@ class CommController extends Controller
                 ? Helper::getEmailSuffix()
                 : 0,
             'is_captcha' => (int) admin_setting('captcha_enable', 0) ? 1 : 0,
+            'captcha_login_required' => (int) $captcha->required('login'),
+            'captcha_registration_required' => (int) $captcha->required('registration'),
+            'captcha_reset_required' => (int) $captcha->required('reset'),
             'captcha_type' => admin_setting('captcha_type', 'recaptcha'),
             'recaptcha_site_key' => admin_setting('recaptcha_site_key'),
             'recaptcha_v3_site_key' => admin_setting('recaptcha_v3_site_key'),

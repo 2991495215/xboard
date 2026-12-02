@@ -19,9 +19,9 @@ class CommController extends Controller
 
     public function sendEmailVerify(CommSendEmailVerify $request)
     {
-                // 验证人机验证码
+        $isPasswordReset = $request->boolean('isForgetPassword');
         $captchaService = app(CaptchaService::class);
-        [$captchaValid, $captchaError] = $captchaService->verify($request);
+        [$captchaValid, $captchaError] = $captchaService->verify($request, $isPasswordReset ? 'reset' : 'registration');
         if (!$captchaValid) {
             return $this->fail($captchaError);
         }
@@ -29,7 +29,6 @@ class CommController extends Controller
         $inputEmail = $request->input('email');
         $email = User::normalizeEmail($inputEmail);
 
-        $isPasswordReset = $request->boolean('isForgetPassword');
         if (app(DisposableEmailDomains::class)->blocks($email)
             && (!$isPasswordReset || !User::byEmail($email)->exists())) {
             return $this->fail([400, __('Please use a permanent email address.')]);
