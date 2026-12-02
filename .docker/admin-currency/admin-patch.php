@@ -17,7 +17,8 @@ $previous[] = 'assets/index-zinc-admin-disposable-email-v1.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v2.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v3.js';
 $previous[] = 'assets/index-zinc-admin-authorization-v1.js';
-$patched = 'assets/index-zinc-admin-daily-traffic-v1.js';
+$previous[] = 'assets/index-zinc-admin-daily-traffic-v1.js';
+$patched = 'assets/index-zinc-admin-daily-traffic-v2.js';
 if (!in_array($manifest['index.html']['file'] ?? '', [$entry, ...$previous, $patched], true)) {
     if ($mode === 'startup') {
         fwrite(STDERR, "Admin bundle changed; skipping ZINC currency UI patch.\n");
@@ -215,18 +216,19 @@ function E8t({user_id, dialogTrigger}) {
     const numeric = 'whitespace-nowrap p-2 text-right tabular-nums';
     const cell = value => Q.jsx('td', {className: numeric, children: value == null ? '—' : RS(value)});
     const head = (label, n) => Q.jsx('th', {scope: 'col', className: n ? numeric : 'whitespace-nowrap p-2 text-left', children: label}, n);
-    const up = tr('上行（折算前）', 'Upload (raw)');
-    const down = tr('下行（折算前）', 'Download (raw)');
+    const up = tr('上行', 'Upload');
+    const down = tr('下行', 'Download');
+    const combined = tr('上行 + 下行', 'Upload + download');
     const billed = tr('计费流量', 'Billed traffic');
     const thead = label => Q.jsx('thead', {className: 'sticky top-0 bg-muted text-xs text-muted-foreground', children:
-        Q.jsx('tr', {children: [label, up, down, billed].map(head)})});
+        Q.jsx('tr', {children: [label, up, down, combined, billed].map(head)})});
     const daily = Array.isArray(data?.data) && data.data.every(day => Array.isArray(day.records));
     return Q.jsxs(htt, {open, onOpenChange: value => {setOpen(value); if (!value) go(1);}, children: [
         Q.jsx(gtt, {asChild: true, children: dialogTrigger}),
         Q.jsxs(ptt, {className: 'max-w-[90vw] sm:max-w-[700px] overflow-hidden', children: [
             Q.jsxs(mtt, {children: [
                 Q.jsx(_tt, {children: t('trafficRecord.title')}),
-                Q.jsx(vtt, {children: tr('上行和下行按倍率反推，计费流量为套餐扣量。', 'Upload and download are estimated from the multiplier. Billed traffic is deducted from the plan.')})
+                Q.jsx(vtt, {children: tr('上行和下行为按倍率反推的折算前用量，计费流量为套餐扣量。', 'Upload and download are estimates before applying the multiplier. Billed traffic is deducted from the plan.')})
             ]}),
             isLoading ? Q.jsx('p', {role: 'status', className: 'py-6 text-center text-sm', children: tr('正在加载…', 'Loading…')}) :
             isError || (data && !daily) ? Q.jsxs('div', {role: 'alert', className: 'flex items-center gap-3 py-3 text-sm', children: [
@@ -238,7 +240,7 @@ function E8t({user_id, dialogTrigger}) {
                 Q.jsxs('table', {className: 'w-full text-sm', children: [thead(tr('日期', 'Date')), ...data.data.map(day => {
                     const lines = day.records.map(row => {
                         const rate = Number(row.server_rate), u = Number(row.u), d = Number(row.d);
-                        return {label: row.server_rate + '×', u: rate > 0 ? u / rate : null, d: rate > 0 ? d / rate : null, total: u + d};
+                        return {label: row.server_rate + '×', u: rate > 0 ? u / rate : null, d: rate > 0 ? d / rate : null, combined: rate > 0 ? (u + d) / rate : null, total: u + d};
                     });
                     const sum = key => lines.some(row => row[key] == null) ? null : lines.reduce((total, row) => total + row[key], 0);
                     const active = expanded === day.date;
@@ -250,13 +252,13 @@ function E8t({user_id, dialogTrigger}) {
                                     onClick: () => setExpanded(active ? null : day.date), children: [
                                         Q.jsx('span', {'aria-hidden': true, className: 'mr-1 text-muted-foreground', children: active ? '▾' : '▸'}), day.date,
                                         Q.jsx('span', {className: 'sr-only', children: tr(' 倍率明细', ' multiplier details')})
-                                    ]})}), cell(sum('u')), cell(sum('d')),
+                                    ]})}), cell(sum('u')), cell(sum('d')), cell(sum('combined')),
                             Q.jsx('td', {className: numeric + ' font-semibold', children: RS(sum('total'))})
                         ]}),
-                        Q.jsx('tr', {id: detailsId, hidden: !active, children: active && Q.jsx('td', {colSpan: 4, className: 'bg-muted p-2', children:
+                        Q.jsx('tr', {id: detailsId, hidden: !active, children: active && Q.jsx('td', {colSpan: 5, className: 'bg-muted p-2', children:
                             Q.jsxs('table', {'aria-label': tr('倍率明细', 'Multiplier details'), className: 'w-full text-xs', children: [
                                 thead(tr('倍率', 'Multiplier')), Q.jsx('tbody', {children: lines.map((row, n) => Q.jsxs('tr', {children: [
-                                    Q.jsx('th', {scope: 'row', className: 'p-2 text-left font-medium', children: row.label}), cell(row.u), cell(row.d), cell(row.total)
+                                    Q.jsx('th', {scope: 'row', className: 'p-2 text-left font-medium', children: row.label}), cell(row.u), cell(row.d), cell(row.combined), cell(row.total)
                                 ]}, n))})
                             ]})})})
                     ]}, day.date);

@@ -55,13 +55,16 @@ try {
   const dialog = page.getByRole('dialog', { name: '流量使用记录' });
   const day = dialog.getByRole('button', { name: '2026-12-20 倍率明细' });
   await day.waitFor();
-  assert.deepEqual(await day.locator('xpath=ancestor::tr').getByRole('cell').allTextContents(), ['11 KB', '22 KB', '9 KB']);
+  const columns = ['上行', '下行', '上行 + 下行', '计费流量'];
+  assert.deepEqual(await dialog.getByRole('columnheader').allTextContents(), ['日期', ...columns]);
+  assert.deepEqual(await day.locator('xpath=ancestor::tr').getByRole('cell').allTextContents(), ['11 KB', '22 KB', '33 KB', '9 KB']);
   assert.equal(await dialog.getByRole('table', { name: '倍率明细' }).count(), 0);
   await day.click();
   const details = dialog.getByRole('table', { name: '倍率明细' });
   await details.waitFor({ timeout: 5000 });
   assert.deepEqual(await details.getByRole('rowheader').allTextContents(), ['0.10×', '2.00×']);
-  assert.deepEqual(await details.getByRole('cell').allTextContents(), ['10 KB', '20 KB', '3 KB', '1 KB', '2 KB', '6 KB']);
+  assert.deepEqual(await details.getByRole('columnheader').allTextContents(), ['倍率', ...columns]);
+  assert.deepEqual(await details.getByRole('cell').allTextContents(), ['10 KB', '20 KB', '30 KB', '3 KB', '1 KB', '2 KB', '3 KB', '6 KB']);
   const next = dialog.getByRole('button', { name: '下一页' });
   assert((await next.boundingBox()).y + (await next.boundingBox()).height < 660);
   const bounds = await dialog.boundingBox();
