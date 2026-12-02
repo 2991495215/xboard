@@ -75,6 +75,13 @@ try {
   assert.deepEqual(await position(), collapsed);
   assert.deepEqual(await details.getByRole('rowheader').allTextContents(), ['0.10×', '2.00×']);
   assert.deepEqual(await details.getByRole('columnheader').allTextContents(), ['倍率', ...columns]);
+  assert.equal(await details.locator('thead').evaluate(el => el.getBoundingClientRect().height), 1);
+  const detailColumns = await details.getByRole('row').nth(1).locator('th,td').evaluateAll(cells => cells.map(cell => {
+    const { x, width } = cell.getBoundingClientRect();
+    return [x, width];
+  }));
+  assert.equal(detailColumns.length, collapsed.headers.length);
+  assert(detailColumns.every((column, i) => column.every((n, j) => Math.abs(n - collapsed.headers[i][j]) <= 1)));
   assert.deepEqual(await details.getByRole('cell').allTextContents(), ['10 KB', '20 KB', '30 KB', '3 KB', '1 KB', '2 KB', '3 KB', '6 KB']);
   const scroll = dialog.getByRole('region', { name: '流量使用记录' });
   assert.equal(await scroll.evaluate(el => getComputedStyle(el).scrollbarWidth), 'none');

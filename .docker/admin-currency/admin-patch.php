@@ -20,7 +20,8 @@ $previous[] = 'assets/index-zinc-admin-authorization-v1.js';
 $previous[] = 'assets/index-zinc-admin-daily-traffic-v1.js';
 $previous[] = 'assets/index-zinc-admin-daily-traffic-v2.js';
 $previous[] = 'assets/index-zinc-admin-daily-traffic-v3.js';
-$patched = 'assets/index-zinc-admin-daily-traffic-v4.js';
+$previous[] = 'assets/index-zinc-admin-daily-traffic-v4.js';
+$patched = 'assets/index-zinc-admin-daily-traffic-v5.js';
 if (!in_array($manifest['index.html']['file'] ?? '', [$entry, ...$previous, $patched], true)) {
     if ($mode === 'startup') {
         fwrite(STDERR, "Admin bundle changed; skipping ZINC currency UI patch.\n");
@@ -222,7 +223,7 @@ function E8t({user_id, dialogTrigger}) {
     const down = tr('下行', 'Download');
     const combined = tr('上行 + 下行', 'Upload + download');
     const billed = tr('计费流量', 'Billed traffic');
-    const thead = label => Q.jsx('thead', {className: 'sticky top-0 bg-muted text-xs text-muted-foreground', children:
+    const thead = (label, className = 'sticky top-0 bg-muted text-xs text-muted-foreground') => Q.jsx('thead', {className, children:
         Q.jsx('tr', {children: [label, up, down, combined, billed].map(head)})});
     const daily = Array.isArray(data?.data) && data.data.every(day => Array.isArray(day.records));
     return Q.jsxs(htt, {open, onOpenChange: value => {setOpen(value); if (!value) go(1);}, children: [
@@ -259,7 +260,8 @@ function E8t({user_id, dialogTrigger}) {
                         ]}),
                         Q.jsx('tr', {id: detailsId, hidden: !active, children: active && Q.jsx('td', {colSpan: 5, className: 'bg-muted', children:
                             Q.jsxs('table', {'aria-label': tr('倍率明细', 'Multiplier details'), className: 'w-full text-xs', style: {tableLayout: 'fixed'}, children: [
-                                thead(tr('倍率', 'Multiplier')), Q.jsx('tbody', {children: lines.map((row, n) => Q.jsxs('tr', {children: [
+                                Q.jsx('colgroup', {children: Q.jsx('col', {style: {width: '24%'}})}),
+                                thead(tr('倍率', 'Multiplier'), 'sr-only'), Q.jsx('tbody', {children: lines.map((row, n) => Q.jsxs('tr', {children: [
                                     Q.jsx('th', {scope: 'row', className: 'p-2 text-left font-medium', children: row.label}), cell(row.u), cell(row.d), cell(row.combined), cell(row.total)
                                 ]}, n))})
                             ]})})})
