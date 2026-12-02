@@ -16,7 +16,8 @@ $previous[] = 'assets/index-zinc-admin-machine-quota-v4.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v1.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v2.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v3.js';
-$patched = 'assets/index-zinc-admin-captcha-scope-v1.js';
+$previous[] = 'assets/index-zinc-admin-captcha-scope-v1.js';
+$patched = 'assets/index-zinc-admin-captcha-bottom-v1.js';
 if (!in_array($manifest['index.html']['file'] ?? '', [$entry, ...$previous, $patched], true)) {
     if ($mode === 'startup') {
         fwrite(STDERR, "Admin bundle changed; skipping ZINC currency UI patch.\n");
