@@ -1,0 +1,8 @@
+{
+  "name": "ZINC NET Telegram 订阅通知",
+  "code": "zinc_telegram_notify",
+  "type": "feature",
+  "version": "1.0.0",
+  "description": "Opt-in subscription expiry reminders via a dedicated Telegram bot",
+  "author": "ZINC NET"
+}
