@@ -18,7 +18,8 @@ $previous[] = 'assets/index-zinc-admin-disposable-email-v2.js';
 $previous[] = 'assets/index-zinc-admin-disposable-email-v3.js';
 $previous[] = 'assets/index-zinc-admin-authorization-v1.js';
 $previous[] = 'assets/index-zinc-admin-daily-traffic-v1.js';
-$patched = 'assets/index-zinc-admin-daily-traffic-v2.js';
+$previous[] = 'assets/index-zinc-admin-daily-traffic-v2.js';
+$patched = 'assets/index-zinc-admin-daily-traffic-v3.js';
 if (!in_array($manifest['index.html']['file'] ?? '', [$entry, ...$previous, $patched], true)) {
     if ($mode === 'startup') {
         fwrite(STDERR, "Admin bundle changed; skipping ZINC currency UI patch.\n");
@@ -215,7 +216,7 @@ function E8t({user_id, dialogTrigger}) {
     const go = next => {setPage(next); setExpanded(null);};
     const numeric = 'whitespace-nowrap p-2 text-right tabular-nums';
     const cell = value => Q.jsx('td', {className: numeric, children: value == null ? '—' : RS(value)});
-    const head = (label, n) => Q.jsx('th', {scope: 'col', className: n ? numeric : 'whitespace-nowrap p-2 text-left', children: label}, n);
+    const head = (label, n) => Q.jsx('th', {scope: 'col', className: n ? numeric : 'whitespace-nowrap p-2 text-left', style: n ? undefined : {width: '24%'}, children: label}, n);
     const up = tr('上行', 'Upload');
     const down = tr('下行', 'Download');
     const combined = tr('上行 + 下行', 'Upload + download');
@@ -236,8 +237,8 @@ function E8t({user_id, dialogTrigger}) {
                 Q.jsx(xtt, {variant: 'outline', size: 'sm', onClick: () => refetch(), children: tr('重试', 'Retry')})
             ]}) :
             !data?.data?.length ? Q.jsx('p', {className: 'py-6 text-center text-sm text-muted-foreground', children: t('trafficRecord.noRecords')}) :
-            Q.jsx('div', {className: 'overflow-auto rounded-md border', style: {maxHeight: '55dvh'}, children:
-                Q.jsxs('table', {className: 'w-full text-sm', children: [thead(tr('日期', 'Date')), ...data.data.map(day => {
+            Q.jsx('div', {className: 'overflow-auto rounded-md border', style: {height: '55dvh', scrollbarGutter: 'stable'}, children:
+                Q.jsxs('table', {className: 'w-full text-sm', style: {tableLayout: 'fixed', minWidth: '30rem'}, children: [thead(tr('日期', 'Date')), ...data.data.map(day => {
                     const lines = day.records.map(row => {
                         const rate = Number(row.server_rate), u = Number(row.u), d = Number(row.d);
                         return {label: row.server_rate + '×', u: rate > 0 ? u / rate : null, d: rate > 0 ? d / rate : null, combined: rate > 0 ? (u + d) / rate : null, total: u + d};
@@ -255,8 +256,8 @@ function E8t({user_id, dialogTrigger}) {
                                     ]})}), cell(sum('u')), cell(sum('d')), cell(sum('combined')),
                             Q.jsx('td', {className: numeric + ' font-semibold', children: RS(sum('total'))})
                         ]}),
-                        Q.jsx('tr', {id: detailsId, hidden: !active, children: active && Q.jsx('td', {colSpan: 5, className: 'bg-muted p-2', children:
-                            Q.jsxs('table', {'aria-label': tr('倍率明细', 'Multiplier details'), className: 'w-full text-xs', children: [
+                        Q.jsx('tr', {id: detailsId, hidden: !active, children: active && Q.jsx('td', {colSpan: 5, className: 'bg-muted', children:
+                            Q.jsxs('table', {'aria-label': tr('倍率明细', 'Multiplier details'), className: 'w-full text-xs', style: {tableLayout: 'fixed'}, children: [
                                 thead(tr('倍率', 'Multiplier')), Q.jsx('tbody', {children: lines.map((row, n) => Q.jsxs('tr', {children: [
                                     Q.jsx('th', {scope: 'row', className: 'p-2 text-left font-medium', children: row.label}), cell(row.u), cell(row.d), cell(row.combined), cell(row.total)
                                 ]}, n))})

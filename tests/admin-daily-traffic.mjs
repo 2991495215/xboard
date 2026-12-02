@@ -59,9 +59,20 @@ try {
   assert.deepEqual(await dialog.getByRole('columnheader').allTextContents(), ['日期', ...columns]);
   assert.deepEqual(await day.locator('xpath=ancestor::tr').getByRole('cell').allTextContents(), ['11 KB', '22 KB', '33 KB', '9 KB']);
   assert.equal(await dialog.getByRole('table', { name: '倍率明细' }).count(), 0);
+  await dialog.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
+  const position = async () => ({
+    dialog: await dialog.boundingBox(),
+    headers: await dialog.locator('table').first().locator(':scope > thead th').evaluateAll(cells => cells.map(cell => {
+      const { x, width } = cell.getBoundingClientRect();
+      return [x, width];
+    })),
+    footer: await dialog.getByRole('button', { name: '下一页' }).boundingBox(),
+  });
+  const collapsed = await position();
   await day.click();
   const details = dialog.getByRole('table', { name: '倍率明细' });
   await details.waitFor({ timeout: 5000 });
+  assert.deepEqual(await position(), collapsed);
   assert.deepEqual(await details.getByRole('rowheader').allTextContents(), ['0.10×', '2.00×']);
   assert.deepEqual(await details.getByRole('columnheader').allTextContents(), ['倍率', ...columns]);
   assert.deepEqual(await details.getByRole('cell').allTextContents(), ['10 KB', '20 KB', '30 KB', '3 KB', '1 KB', '2 KB', '3 KB', '6 KB']);
