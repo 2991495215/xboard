@@ -9,6 +9,7 @@ require '/www/vendor/autoload.php';
 $app = require '/www/bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 require dirname(__DIR__) . '/Plugin.php';
+require dirname(__DIR__) . '/TelegramAuthorization.php';
 require_once dirname(__DIR__, 3) . '/app/Services/GiftCardService.php';
 
 use Illuminate\Database\Schema\Blueprint;
@@ -18,6 +19,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Plugin\ZincTelegramNotify\Plugin;
+use Plugin\ZincTelegramNotify\TelegramAuthorization;
+use Firebase\JWT\JWT;
 
 config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'database.connections.sqlite.url' => null, 'cache.default' => 'array']);
 DB::purge('sqlite');
@@ -110,6 +113,7 @@ $code = requestLoginCode();
 exchangeLoginCode(strtolower($code), true);
 exchangeLoginCode($code);
 expect((int) DB::table('personal_access_tokens')->sole()->tokenable_id === 42, 'Wrong XBoard account signed in');
+
 $code = requestLoginCode();
 DB::table('v2_user')->where('id', 42)->update(['banned' => true]);
 exchangeLoginCode($code);
@@ -138,6 +142,35 @@ expect(App\Models\GiftCardCode::count() === 1, 'A new code was issued after rede
 expect(!$card->fresh()->isAvailable(), 'A redeemed code remained usable');
 DB::table('v2_user')->where('id', 43)->update(['expired_at' => time() - 1]);
 expect(!$template->checkUsageLimit(App\Models\User::find(43)), 'Account can redeem again after expiry');
+$origin = 'https://login.example.test';
+$path = $origin . '/api/v1/passport/telegram/';
+config(['telegram_login.client_id' => '12345', 'telegram_login.client_secret' => 'fixture-secret', 'telegram_login.origins' => [$origin]]);
+$privateKey = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+$rsa = openssl_pkey_get_details($privateKey)['rsa'];
+$jwk = ['kty' => 'RSA', 'kid' => 'fixture', 'alg' => 'RS256', 'n' => JWT::urlsafeB64Encode($rsa['n']), 'e' => JWT::urlsafeB64Encode($rsa['e'])];
+foreach ([true, false] as $validNonce) {
+    $start = TelegramAuthorization::start(Request::create($path . 'start', 'POST', [], [], [], ['HTTP_ORIGIN' => $origin]));
+    parse_str(parse_url($start->getData()->data->url, PHP_URL_QUERY), $query);
+    $cookie = $start->headers->getCookies()[0];
+    $cookies = [$cookie->getName() => $cookie->getValue()];
+    $token = JWT::encode(['iss' => 'https://oauth.telegram.org', 'sub' => 'different-from-chat-id', 'id' => 123,
+        'aud' => '12345', 'iat' => time(), 'exp' => time() + 60, 'nonce' => $validNonce ? $query['nonce'] : 'wrong'], $privateKey, 'RS256', 'fixture');
+    Http::fake([
+        'oauth.telegram.org/token' => function ($request) use ($token, $query) {
+            expect(JWT::urlsafeB64Encode(hash('sha256', $request['code_verifier'], true)) === $query['code_challenge'], 'Invalid PKCE exchange');
+            return Http::response(['id_token' => $token]);
+        },
+        'oauth.telegram.org/.well-known/jwks.json' => Http::response(['keys' => [$jwk]]),
+    ]);
+    $callback = fn ($state) => TelegramAuthorization::callback(Request::create($path . 'callback', 'GET', ['state' => $state, 'code' => 'fixture'], $cookies));
+    expect(str_ends_with($callback('wrong')->getTargetUrl(), '=error'), 'Wrong state accepted');
+    expect(str_ends_with($callback($query['state'])->getTargetUrl(), $validNonce ? '=ready' : '=error'), 'Unexpected OIDC callback result');
+    expect(str_ends_with($callback($query['state'])->getTargetUrl(), '=error'), 'State replay accepted');
+    $finish = fn () => TelegramAuthorization::finish(Request::create($path . 'finish', 'POST', [], $cookies, [], ['HTTP_ORIGIN' => $origin]))->getData()->data;
+    expect($finish()->result === ($validNonce ? 'ok' : 'expired'), 'Unexpected OIDC sign-in result');
+    expect($finish()->result === 'expired', 'OIDC sign-in result replay accepted');
+}
+expect(DB::table('personal_access_tokens')->count() === 2 && DB::table('personal_access_tokens')->where('tokenable_id', 42)->count() === 2, 'OIDC signed in the wrong account');
 $code = requestLoginCode();
 Plugin::webhook(update('/stop'));
 exchangeLoginCode($code);

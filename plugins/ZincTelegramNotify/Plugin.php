@@ -24,9 +24,10 @@ class Plugin extends AbstractPlugin
         return (bool) (admin_setting('zinc_notify_bot_token') && admin_setting('zinc_notify_webhook_secret'));
     }
 
-    public static function loginStatus()
+    public static function loginStatus(Request $request)
     {
-        return response()->json(['data' => ['enabled' => self::loginEnabled()]])->header('Cache-Control', 'no-store');
+        $official = TelegramAuthorization::enabled($request);
+        return response()->json(['data' => ['enabled' => $official || self::loginEnabled(), 'official' => $official]])->header('Cache-Control', 'no-store');
     }
 
     public static function login(Request $request)
@@ -39,18 +40,22 @@ class Plugin extends AbstractPlugin
             $identity = Cache::pull($key);
             if (!$identity) return null;
 
-            return DB::transaction(function () use ($identity) {
-                $binding = DB::table(self::TABLE)->where('chat_id', $identity['chat'])->lockForUpdate()->first();
-                if ((int) ($binding->user_id ?? 0) !== $identity['user']) return null;
-                $user = User::whereKey($identity['user'])->where('banned', false)->lockForUpdate()->first();
-                if (!$user) return null;
-
-                return (new AuthService($user))->generateAuthData('telegram-login');
-            });
+            return self::authenticateTelegram($identity['chat'], $identity['user']);
         });
         abort_unless($auth, 422, 'Invalid or expired Telegram login code.');
 
         return response()->json(['data' => $auth])->header('Cache-Control', 'no-store');
+    }
+
+    public static function authenticateTelegram(int $chat, ?int $expectedUser = null): ?array
+    {
+        return DB::transaction(function () use ($chat, $expectedUser) {
+            $binding = DB::table(self::TABLE)->where('chat_id', $chat)->lockForUpdate()->first();
+            $userId = (int) ($binding->user_id ?? 0);
+            if (!$userId || ($expectedUser !== null && $userId !== $expectedUser)) return null;
+            $user = User::whereKey($userId)->where('banned', false)->lockForUpdate()->first();
+            return $user ? (new AuthService($user))->generateAuthData('telegram-login') : null;
+        });
     }
 
     private static function sendLoginCode(int $chat): void
