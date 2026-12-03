@@ -4,7 +4,7 @@
 $manifestPath = "$root/manifest.json";
 $manifest = json_decode(file_get_contents($manifestPath), true, flags: JSON_THROW_ON_ERROR);
 $entry = $manifest['index.html']['file'];
-$patched = 'assets/index-zinc-admin-node-status-v4.js';
+$patched = 'assets/index-zinc-admin-node-status-v5.js';
 if ($entry === $patched) {
     exit;
 }
@@ -15,9 +15,9 @@ $replace = static function (string $before, string $after) use (&$js): void {
     }
     $js = str_replace($before, $after, $js);
 };
-$fields = 'server_status_check_interval:yy().int().min(1).max(1440),server_status_push_threshold:yy().int().min(1).max(1440),';
+$fields = 'server_status_alerts_enabled:uy(),server_status_check_interval:yy().int().min(1).max(1440),server_status_push_threshold:yy().int().min(1).max(1440),';
 $replace('wYt=py({telegram_bot_enable:', 'wYt=py({' . $fields . 'telegram_bot_enable:');
-$replace('CYt={telegram_bot_enable:', 'CYt={server_status_check_interval:10,server_status_push_threshold:12,telegram_bot_enable:');
+$replace('CYt={telegram_bot_enable:', 'CYt={server_status_alerts_enabled:!0,server_status_check_interval:10,server_status_push_threshold:12,telegram_bot_enable:');
 $replace('function SYt(){const{t:e}=jy("settings")', 'function SYt(){const{t:e,i18n:zincI18n}=jy("settings")');
 $replace('children:e("telegram.bot_enable.title")', 'children:zincZh?"显示旧版 Telegram 绑定引导":"Show legacy Telegram binding guide"');
 $replace('children:e("telegram.bot_enable.description")', 'children:zincZh?"只控制用户端旧版绑定引导。此开关不控制节点告警或服务通知机器人。":"Controls the legacy user guide only. It does not control node alerts or the service bot."');
@@ -27,6 +27,11 @@ $replace('function SYt(){const{t:e,i18n:zincI18n}=jy("settings")', 'function SYt
 $anchor = 'Q.jsx($y,{control:r.control,name:"telegram_discuss_link"';
 $ui = <<<'JS'
 Q.jsxs("div",{className:"border-t pt-4",children:[Q.jsx("h4",{className:"text-base font-semibold",children:zincZh?"节点状态告警":"Node status alerts"}),Q.jsx("p",{className:"text-sm text-muted-foreground",children:zincZh?"只检查启用的主节点。详细告警私发给已绑定 Telegram 的管理员；客户可见节点的状态也会发到下方配置的 Telegram 群组或频道。":"Checks enabled root nodes. Administrators get full details; the configured group or channel gets customer-visible node status."})]}),
+Q.jsx($y,{control:r.control,name:"server_status_alerts_enabled",render:({field})=>Q.jsxs(Gy,{children:[
+  Q.jsx(Zy,{className:"text-base",children:zincZh?"启用节点状态告警":"Enable node status alerts"}),
+  Q.jsx(Yy,{children:Q.jsx(oZt,{checked:field.value===true,onCheckedChange:field.onChange})}),
+  Q.jsx(Xy,{children:zincZh?"关闭后停止发送节点失联和恢复通知。":"Turn off to stop sending node outage and recovery notifications."}),Q.jsx(Qy,{})
+]})}),
 ...[
   ["server_status_check_interval", "节点检查间隔（分钟）", "Check interval (minutes)", "每隔多少分钟检查一次节点是否仍在上报。默认 10 分钟。", "How often to check each node."],
   ["server_status_push_threshold", "连续确认次数（失联与恢复）", "Notification threshold (checks)", "默认 12 次。连续失联达到次数才发一条失联通知；发过失联后，连续正常达到次数才发一条恢复通知。状态反转重新计数，状态不变不重复通知。", "A node must stay offline for this many consecutive checks before one alert is sent. After an alert, recovery takes the same number of healthy checks. A reversal resets the count."]
@@ -61,7 +66,7 @@ function zincTelegramBindingAdmin(){
   const button=(label,action,disabled=false)=>Q.jsx("button",{type:"button",className:"rounded-md border px-3 py-2 text-sm disabled:opacity-50",disabled,onClick:action,children:label},label);
   return Q.jsxs("section",{className:"space-y-3 border-t pt-4",children:[
     Q.jsx("h4",{className:"text-base font-semibold",children:zh?"用户服务通知 · 绑定管理":"Service notifications · Manage bindings"}),
-    Q.jsx("p",{className:"text-sm text-muted-foreground",children:zh?"管理 @ZincNetNotifyBot 的用户绑定。解绑会停止该账户在服务 Bot 的到期提醒和查询，不影响邮件或管理员节点告警。":"Manage links for @ZincNetNotifyBot. Unlinking disables its reminders and account queries for this user."}),
+    Q.jsx("p",{className:"text-sm text-muted-foreground",children:zh?"管理 BOT 的用户绑定。":"Manage user bindings for the bot."}),
     Q.jsx("label",{htmlFor:"zinc-service-binding-email",className:"text-sm font-medium",children:zh?"用户登录邮箱":"Account email"}),
     Q.jsxs("div",{className:"flex flex-wrap items-center gap-2",children:[
       Q.jsx(u8e,{id:"zinc-service-binding-email",type:"email",className:"w-full sm:max-w-sm",value:email,disabled:busy,onChange:e=>{setEmail(e.target.value);setResult(null);setConfirm(false)}}),
