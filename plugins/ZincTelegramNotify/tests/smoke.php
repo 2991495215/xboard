@@ -26,6 +26,10 @@ Schema::create('v2_user', function (Blueprint $table) {
     $table->unsignedBigInteger('expired_at')->nullable();
     $table->unsignedBigInteger('plan_id')->nullable();
     $table->unsignedBigInteger('transfer_enable')->default(0);
+    $table->integer('group_id')->nullable();
+    $table->integer('speed_limit')->nullable();
+    $table->integer('device_limit')->nullable();
+    $table->integer('updated_at')->nullable();
     $table->boolean('banned')->default(false);
 });
 (require glob(dirname(__DIR__) . '/database/migrations/*.php')[0])->up();
@@ -33,6 +37,13 @@ DB::table('v2_user')->insert(['id' => 42, 'expired_at' => time() + 3600]);
 DB::table('v2_user')->insert(['id' => 43, 'expired_at' => null]);
 (require glob(dirname(__DIR__, 3) . '/database/migrations/*create_gift_card_tables.php')[0])->up();
 $template = App\Models\GiftCardTemplate::create(['name' => 'trial', 'type' => 2, 'status' => true, 'rewards' => ['plan_id' => 2, 'plan_validity_days' => 7], 'admin_id' => 1]);
+Schema::create('v2_plan', function (Blueprint $table) {
+    $table->id();
+    $table->integer('group_id');
+    $table->integer('transfer_enable');
+    $table->integer('sort')->default(0);
+});
+DB::table('v2_plan')->insert(['id' => 2, 'group_id' => 3, 'transfer_enable' => 10]);
 Schema::create('v2_plugins', function (Blueprint $table) {
     $table->string('code');
     $table->text('config');
@@ -80,6 +91,15 @@ expect(Http::recorded(fn ($request) => str_contains($request['text'], $card->cod
 $service = new App\Services\GiftCardService($card->code);
 expect($service->setUser(App\Models\User::find(42))->checkUserEligibility()['can_redeem'], 'Recipient could not redeem');
 expect(!$service->setUser(App\Models\User::find(43))->checkUserEligibility()['can_redeem'], 'Another account could redeem the code');
+DB::table('v2_user')->where('id', 42)->update(['expired_at' => null]);
+$redeemAt = time();
+App\Models\User::withoutEvents(fn () => $service->setUser(App\Models\User::find(42))->redeem());
+$recipient = App\Models\User::find(42);
+expect((int) $recipient->plan_id === 2 && (int) $recipient->group_id === 3, 'Trial plan or group was not assigned');
+expect((int) $recipient->transfer_enable === 10 * 1073741824, 'Trial quota is incorrect');
+expect($recipient->expired_at >= $redeemAt + 7 * 86400 && $recipient->expired_at <= time() + 7 * 86400, 'Trial expiry is incorrect');
+Plugin::webhook(update('/trial'));
+expect(App\Models\GiftCardCode::count() === 1, 'A new code was issued after redemption');
 Plugin::webhook(update('/stop'));
 Plugin::webhook(update($command));
 expect(DB::table('zinc_telegram_subscriptions')->count() === 0, 'Stop or one-time link failed');
