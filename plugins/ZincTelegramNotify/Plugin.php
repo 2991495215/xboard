@@ -2,8 +2,11 @@
 
 namespace Plugin\ZincTelegramNotify;
 
+use App\Models\GiftCardCode;
+use App\Models\GiftCardTemplate;
 use App\Models\User;
 use App\Services\Plugin\AbstractPlugin;
+use App\Services\Plugin\PluginConfigService;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -15,23 +18,61 @@ class Plugin extends AbstractPlugin
 {
     private const TABLE = 'zinc_telegram_subscriptions';
 
+    private static function bindingKey(int $userId): string
+    {
+        return 'zinc-notify:user:' . $userId;
+    }
+
     public static function link(Request $request)
     {
         abort_unless(admin_setting('zinc_notify_bot_token') && admin_setting('zinc_notify_webhook_secret'), 404);
         $user = $request->user('sanctum');
+        abort_if($user->banned, 403);
+        $userId = (int) $user->id;
         $code = Str::random(40);
-        Cache::put('zinc-notify:link:' . $code, (int) $user->id, now()->addMinutes(5));
+        $key = self::bindingKey($userId);
+        Cache::lock($key . ':lock', 10)->block(3, function () use ($key, $code, $userId) {
+            $expires = now()->addMinutes(5);
+            Cache::put('zinc-notify:link:' . $code, $userId, $expires);
+            Cache::put($key, $code, $expires);
+        });
 
         return response()->json(['data' => [
             'url' => 'https://t.me/ZincNetNotifyBot?start=' . $code,
         ]])->header('Cache-Control', 'no-store');
     }
 
+    public static function manageBinding(Request $request)
+    {
+        $data = $request->validate(['email' => 'required|email:rfc|max:254', 'action' => 'required|in:status,unbind']);
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower($data['email'])])->firstOrFail();
+        if ($data['action'] === 'unbind') {
+            self::unbind((int) $user->id);
+        }
+        $linked = DB::table(self::TABLE)->where('user_id', $user->id)->exists();
+        return response()->json(['data' => ['linked' => $linked]])->header('Cache-Control', 'no-store');
+    }
+
+    private static function unbind(int $userId, ?int $chat = null): bool
+    {
+        $key = self::bindingKey($userId);
+        return Cache::lock($key . ':lock', 10)->block(3, function () use ($key, $userId, $chat) {
+            $binding = DB::table(self::TABLE)->where('user_id', $userId);
+            if ($chat !== null) {
+                $binding->where('chat_id', $chat);
+            }
+            $deleted = $binding->delete() > 0;
+            if ($deleted || $chat === null) {
+                Cache::forget($key);
+            }
+            return $deleted;
+        });
+    }
+
     public static function webhook(Request $request)
     {
         $secret = (string) admin_setting('zinc_notify_webhook_secret', '');
         abort_unless($secret !== '' && hash_equals($secret, (string) $request->header('X-Telegram-Bot-Api-Secret-Token')), 403);
-
         $chat = $request->input('message.chat.id');
         $sender = $request->input('message.from.id');
         $text = $request->input('message.text');
@@ -39,30 +80,133 @@ class Plugin extends AbstractPlugin
             return response()->noContent();
         }
 
-        $reply = '请登录 ZINC NET，在账号设置里生成订阅通知绑定链接。';
-        if ($text === '/stop') {
-            DB::table(self::TABLE)->where('chat_id', $chat)->delete();
-            $reply = '已停止订阅到期提醒。';
-        } elseif (preg_match('/\A\/start ([A-Za-z0-9]{40})\z/', $text, $matches)) {
-            $key = 'zinc-notify:link:' . $matches[1];
-            $reply = Cache::lock($key . ':lock', 10)->block(3, function () use ($key, $chat) {
-                $userId = Cache::pull($key);
-                if (!$userId || !User::whereKey($userId)->exists()) {
-                    return '绑定链接已过期或已使用。请在 ZINC NET 重新生成。';
-                }
-
-                DB::transaction(function () use ($userId, $chat) {
-                    DB::table(self::TABLE)->where('chat_id', $chat)->where('user_id', '!=', $userId)->delete();
-                    DB::table(self::TABLE)->upsert([['user_id' => $userId, 'chat_id' => $chat]], ['user_id'], ['chat_id']);
+        $reply = '请登录 ZINC NET，在个人中心重新生成 Telegram 绑定链接，再点击「开始」。';
+        $keyboard = ['remove_keyboard' => true];
+        $pending = 'zinc-notify:confirm-unbind:' . $chat;
+        if (preg_match('/\A\/start ([A-Za-z0-9]{40})\z/', $text, $matches)) {
+            Cache::forget($pending);
+            $code = $matches[1];
+            $codeKey = 'zinc-notify:link:' . $code;
+            $userId = (int) Cache::get($codeKey);
+            if ($userId) {
+                $key = self::bindingKey($userId);
+                $bound = Cache::lock($key . ':lock', 10)->block(3, function () use ($key, $code, $codeKey, $userId, $chat) {
+                    if (Cache::get($key) !== $code || !User::whereKey($userId)->where('banned', false)->exists()) {
+                        return false;
+                    }
+                    DB::transaction(function () use ($userId, $chat) {
+                        DB::table(self::TABLE)->where('chat_id', $chat)->where('user_id', '!=', $userId)->delete();
+                        DB::table(self::TABLE)->upsert([['user_id' => $userId, 'chat_id' => $chat]], ['user_id'], ['chat_id']);
+                    }, 3);
+                    Cache::forget($key);
+                    Cache::forget($codeKey);
+                    return true;
                 });
-
-                return '已开启 ZINC NET 订阅到期提醒。发送 /stop 可以关闭。';
-            });
+            }
+            $reply = !empty($bound) ? '已绑定当前 ZINC NET 账户。你可以查询流量和订阅状态，也会收到到期提醒。' : '绑定链接已过期、已使用或已被撤销。请在 ZINC NET 重新生成。';
         }
 
-        self::send($chat, $reply);
+        $binding = DB::table(self::TABLE)->where('chat_id', $chat)->first();
+        $userId = (int) ($binding->user_id ?? 0);
+        if ($userId) {
+            $templateId = (int) (app(PluginConfigService::class)->getDbConfig('zinc_telegram_notify')['trial_template_id'] ?? 0);
+            $rows = [['查询流量', '订阅状态'], ['解除绑定']];
+            if ($templateId > 0) {
+                array_splice($rows, 1, 0, [['获取优惠码']]);
+            }
+            $keyboard = self::menu($rows);
+            if ($text === '/stop' || ($text === '确认解除绑定' && Cache::pull($pending) === $userId)) {
+                $deleted = self::unbind($userId, $chat);
+                $reply = $deleted ? '已解除 Telegram 绑定并停止到期提醒。重新绑定请前往 ZINC NET 个人中心。' : '绑定已变更，请发送 /start 查看当前状态。';
+                $keyboard = ['remove_keyboard' => true];
+            } elseif ($text === '解除绑定' || $text === '/unbind') {
+                Cache::put($pending, $userId, now()->addMinutes(2));
+                $reply = '解除绑定后将停止到期提醒，也不能在这里查询流量或订阅。确认解除绑定？';
+                $keyboard = self::menu([['确认解除绑定', '取消']]);
+            } elseif (!str_starts_with($text, '/start ')) {
+                Cache::forget($pending);
+                $user = User::whereKey($userId)->where('banned', false)->first();
+                $reply = match ($text) {
+                    '查询流量', '/traffic' => $user ? self::traffic($user) : '此账户不可查询，请登录 ZINC NET 查看。',
+                    '订阅状态', '/status' => $user ? self::status($user) : '此账户不可查询，请登录 ZINC NET 查看。',
+                    '获取优惠码', '/trial' => self::claimTrial($userId, $chat, $templateId),
+                    '取消' => '已取消，绑定保持不变。',
+                    default => '已绑定 ZINC NET 账户。请选择要使用的功能。',
+                };
+            }
+        }
 
+        self::send($chat, $reply, $keyboard);
         return response()->noContent();
+    }
+
+    private static function claimTrial(int $userId, int $chat, int $templateId): string
+    {
+        return Cache::lock(self::bindingKey($userId) . ':lock', 10)->block(3, function () use ($userId, $chat, $templateId) {
+            if (!DB::table(self::TABLE)->where('user_id', $userId)->where('chat_id', $chat)->exists()) {
+                return '绑定已变更，请发送 /start 查看当前状态。';
+            }
+
+            return DB::transaction(function () use ($userId, $templateId) {
+                $template = $templateId > 0 ? GiftCardTemplate::whereKey($templateId)->lockForUpdate()->first() : null;
+                if (!$template || !$template->isAvailable() || (int) $template->type !== GiftCardTemplate::TYPE_PLAN) {
+                    return '当前没有开放的试用活动。';
+                }
+
+                $user = User::whereKey($userId)->where('banned', false)->lockForUpdate()->first();
+                if (!$user) {
+                    return '此账户不可领取。';
+                }
+
+                $batch = 'telegram-trial-' . $userId;
+                $card = GiftCardCode::where('batch_id', $batch)->first();
+                if ($card && $card->usage_count > 0) {
+                    return '这个账户的试用码已兑换。';
+                }
+                if ($card && (!$card->isAvailable() || (int) $card->template_id !== $templateId)) {
+                    return '这个账户此前领取的试用码已停用。';
+                }
+                if (!$template->checkUserConditions($user) || !$template->checkUsageLimit($user)) {
+                    return '当前账户不符合试用条件。已有有效套餐的账户不能兑换。';
+                }
+
+                $card ??= GiftCardCode::create([
+                    'template_id' => $templateId,
+                    'code' => 'TG' . strtoupper(bin2hex(random_bytes(12))),
+                    'batch_id' => $batch,
+                    'max_usage' => 1,
+                    'metadata' => ['telegram_trial_user_id' => $userId],
+                ]);
+
+                return "你的专属试用码：
+{$card->code}
+
+请登录同一个 ZINC NET 账户，在个人中心兑换礼品卡。";
+            }, 3);
+        });
+    }
+
+    private static function menu(array $rows): array
+    {
+        return ['keyboard' => $rows, 'resize_keyboard' => true];
+    }
+
+    private static function traffic(User $user): string
+    {
+        $gib = static fn ($bytes) => number_format($bytes / 1073741824, 2) . ' GiB';
+        return "当前账户流量\n已用：" . $gib($user->getTotalUsedTraffic())
+            . "\n剩余：" . $gib($user->getRemainingTraffic())
+            . "\n总量：" . $gib($user->transfer_enable ?? 0);
+    }
+
+    private static function status(User $user): string
+    {
+        if ($user->plan_id === null) {
+            return '当前账户没有订阅套餐。';
+        }
+        $expiry = $user->expired_at === null ? '无固定到期日' : \Carbon\Carbon::createFromTimestamp((int) $user->expired_at, 'Asia/Shanghai')->format('Y-m-d H:i') . '（北京时间）';
+        $status = $user->isActive() ? '有效' : '已到期';
+        return "当前订阅：{$status}\n到期时间：{$expiry}";
     }
 
     public function schedule(Schedule $schedule): void
@@ -99,7 +243,7 @@ class Plugin extends AbstractPlugin
             }, 'subscriptions.user_id', 'user_id');
     }
 
-    private static function send(int $chat, string $text): bool
+    private static function send(int $chat, string $text, ?array $keyboard = null): bool
     {
         $token = (string) admin_setting('zinc_notify_bot_token', '');
         if ($token === '') {
@@ -109,6 +253,7 @@ class Plugin extends AbstractPlugin
             $response = Http::timeout(8)->post('https://api.telegram.org/bot' . $token . '/sendMessage', [
                 'chat_id' => $chat,
                 'text' => $text,
+                ...($keyboard ? ['reply_markup' => $keyboard] : []),
             ]);
 
             return $response->successful() && $response->json('ok') === true;

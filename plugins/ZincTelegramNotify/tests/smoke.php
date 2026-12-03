@@ -9,6 +9,7 @@ require '/www/vendor/autoload.php';
 $app = require '/www/bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 require dirname(__DIR__) . '/Plugin.php';
+require_once dirname(__DIR__, 3) . '/app/Services/GiftCardService.php';
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
@@ -22,11 +23,21 @@ Http::preventStrayRequests();
 Http::fake(['api.telegram.org/*' => Http::response(['ok' => true])]);
 Schema::create('v2_user', function (Blueprint $table) {
     $table->id();
-    $table->unsignedBigInteger('expired_at');
+    $table->unsignedBigInteger('expired_at')->nullable();
+    $table->unsignedBigInteger('plan_id')->nullable();
+    $table->unsignedBigInteger('transfer_enable')->default(0);
     $table->boolean('banned')->default(false);
 });
 (require glob(dirname(__DIR__) . '/database/migrations/*.php')[0])->up();
 DB::table('v2_user')->insert(['id' => 42, 'expired_at' => time() + 3600]);
+DB::table('v2_user')->insert(['id' => 43, 'expired_at' => null]);
+(require glob(dirname(__DIR__, 3) . '/database/migrations/*create_gift_card_tables.php')[0])->up();
+$template = App\Models\GiftCardTemplate::create(['name' => 'trial', 'type' => 2, 'status' => true, 'rewards' => ['plan_id' => 2, 'plan_validity_days' => 7], 'admin_id' => 1]);
+Schema::create('v2_plugins', function (Blueprint $table) {
+    $table->string('code');
+    $table->text('config');
+});
+DB::table('v2_plugins')->insert(['code' => 'zinc_telegram_notify', 'config' => json_encode(['trial_template_id' => $template->id])]);
 
 function expect($condition, $message)
 {
@@ -41,7 +52,7 @@ function update(string $text, string $secret = 'test-secret', string $type = 'pr
 }
 
 $request = Request::create('/');
-$request->setUserResolver(fn () => (object) ['id' => 42]);
+$request->setUserResolver(fn () => (object) ['id' => 42, 'banned' => false]);
 $url = Plugin::link($request)->getData()->data->url;
 expect(preg_match('/start=([A-Za-z0-9]{40})$/', $url, $match) === 1, 'Invalid binding URL');
 $command = '/start ' . $match[1];
@@ -54,11 +65,21 @@ try {
 Plugin::webhook(update($command, type: 'group'));
 Plugin::webhook(update($command, sender: 456));
 expect(DB::table('zinc_telegram_subscriptions')->count() === 0, 'Nonprivate update was accepted');
+Plugin::webhook(update('获取优惠码'));
+expect(App\Models\GiftCardCode::count() === 0, 'Unbound user received a code');
 Plugin::webhook(update($command));
 expect((int) DB::table('zinc_telegram_subscriptions')->value('user_id') === 42, 'Binding not saved');
 Plugin::sendExpiryReminders();
 Plugin::sendExpiryReminders();
 expect(Http::recorded(fn ($request) => str_contains($request['text'], '到期。'))->count() === 1, 'Expiry reminder was omitted or duplicated');
+expect(Http::recorded(fn ($request) => in_array(['获取优惠码'], $request['reply_markup']['keyboard'] ?? [], true))->count() === 1, 'Missing trial button');
+Plugin::webhook(update('获取优惠码'));
+Plugin::webhook(update('/trial'));
+$card = App\Models\GiftCardCode::sole();
+expect(Http::recorded(fn ($request) => str_contains($request['text'], $card->code))->count() === 2, 'Repeat claim did not return the same code');
+$service = new App\Services\GiftCardService($card->code);
+expect($service->setUser(App\Models\User::find(42))->checkUserEligibility()['can_redeem'], 'Recipient could not redeem');
+expect(!$service->setUser(App\Models\User::find(43))->checkUserEligibility()['can_redeem'], 'Another account could redeem the code');
 Plugin::webhook(update('/stop'));
 Plugin::webhook(update($command));
 expect(DB::table('zinc_telegram_subscriptions')->count() === 0, 'Stop or one-time link failed');
