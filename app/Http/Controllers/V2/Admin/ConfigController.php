@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\V2\Admin;
 
+use App\Console\Commands\CheckServer;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Models\Order;
@@ -176,6 +177,8 @@ class ConfigController extends Controller
                 'remind_mail_enable' => (bool) admin_setting('remind_mail_enable', false),
             ],
             'telegram' => [
+                'server_status_check_interval' => (int) admin_setting('server_status_check_interval', CheckServer::DEFAULT_INTERVAL),
+                'server_status_push_threshold' => (int) admin_setting('server_status_push_threshold', CheckServer::DEFAULT_THRESHOLD),
                 'telegram_bot_enable' => (bool) admin_setting('telegram_bot_enable', 0),
                 'telegram_bot_token' => admin_setting('telegram_bot_token'),
                 'telegram_webhook_url' => admin_setting('telegram_webhook_url'),

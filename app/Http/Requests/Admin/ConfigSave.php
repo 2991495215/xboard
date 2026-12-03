@@ -72,6 +72,8 @@ class ConfigSave extends FormRequest
         'email_from_address' => '',
         'remind_mail_enable' => '',
         // telegram
+        'server_status_check_interval' => 'sometimes|required|integer|min:1|max:1440',
+        'server_status_push_threshold' => 'sometimes|required|integer|min:1|max:1440',
         'telegram_bot_enable' => '',
         'telegram_bot_token' => '',
         'telegram_webhook_url' => 'nullable|url',
