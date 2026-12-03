@@ -4,7 +4,7 @@
 $manifestPath = "$root/manifest.json";
 $manifest = json_decode(file_get_contents($manifestPath), true, flags: JSON_THROW_ON_ERROR);
 $entry = $manifest['index.html']['file'];
-$patched = 'assets/index-zinc-admin-node-status-v1.js';
+$patched = 'assets/index-zinc-admin-node-status-v2.js';
 if ($entry === $patched) {
     exit;
 }
@@ -19,11 +19,16 @@ $fields = 'server_status_check_interval:yy().int().min(1).max(1440),server_statu
 $replace('wYt=py({telegram_bot_enable:', 'wYt=py({' . $fields . 'telegram_bot_enable:');
 $replace('CYt={telegram_bot_enable:', 'CYt={server_status_check_interval:10,server_status_push_threshold:12,telegram_bot_enable:');
 $replace('function SYt(){const{t:e}=jy("settings")', 'function SYt(){const{t:e,i18n:zincI18n}=jy("settings")');
+$replace('children:e("telegram.bot_enable.title")', 'children:zincZh?"显示旧版 Telegram 绑定引导":"Show legacy Telegram binding guide"');
+$replace('children:e("telegram.bot_enable.description")', 'children:zincZh?"只控制用户端旧版绑定引导。此开关不控制节点告警或服务通知机器人。":"Controls the legacy user guide only. It does not control node alerts or the service bot."');
+$replace('children:e("telegram.discuss_link.description")', 'children:zincZh?"可选。只在用户个人中心提供加群入口，告警不会发到这里。":"Optional link in the user profile. Alerts are not sent to this group."');
+$replace('function SYt(){const{t:e,i18n:zincI18n}=jy("settings")', 'function SYt(){const{t:e,i18n:zincI18n}=jy("settings"),zincZh=(zincI18n.resolvedLanguage || zincI18n.language || "").startsWith("zh")');
 $anchor = 'Q.jsx($y,{control:r.control,name:"telegram_discuss_link"';
 $ui = <<<'JS'
+Q.jsxs("div",{className:"border-t pt-4",children:[Q.jsx("h4",{className:"text-base font-semibold",children:zincZh?"节点状态告警 · 发给管理员":"Node status alerts · administrators"}),Q.jsx("p",{className:"text-sm text-muted-foreground",children:zincZh?"只检查启用的主节点。由上方配置的机器人私发给已绑定 Telegram 的管理员。":"Checks enabled root nodes and sends private alerts to administrators with Telegram linked."})]}),
 ...[
-  ["server_status_check_interval", "检查间隔（分钟）", "Check interval (minutes)", "每隔多少分钟检查一次节点状态。", "How often to check each node."],
-  ["server_status_push_threshold", "推送阈值（次）", "Notification threshold (checks)", "连续多少次失联或恢复正常后发一次 Telegram 通知。", "Consecutive offline or online checks required for one Telegram notification."]
+  ["server_status_check_interval", "节点检查间隔（分钟）", "Check interval (minutes)", "每隔多少分钟检查一次节点是否仍在上报。默认 10 分钟。", "How often to check each node."],
+  ["server_status_push_threshold", "连续确认次数（失联与恢复）", "Notification threshold (checks)", "默认 12 次。连续失联达到次数才发一条失联通知；发过失联后，连续正常达到次数才发一条恢复通知。状态反转重新计数，状态不变不重复通知。", "A node must stay offline for this many consecutive checks before one alert is sent. After an alert, recovery takes the same number of healthy checks. A reversal resets the count."]
 ].map(([name, zhLabel, enLabel, zhHelp, enHelp]) => Q.jsx($y,{control:r.control,name,render:({field})=>{
   const zh = (zincI18n.resolvedLanguage || zincI18n.language || "").startsWith("zh");
   return Q.jsxs(Gy,{children:[Q.jsx(Zy,{className:"text-base",children:zh?zhLabel:enLabel}),
@@ -36,6 +41,40 @@ $ui = <<<'JS'
 }},name)),
 JS;
 $replace($anchor, $ui . $anchor);
+$replace('Q.jsx(SYt,{})]})}},Symbol.toStringTag', 'Q.jsx(SYt,{}),Q.jsx(zincTelegramBindingAdmin,{})]})}},Symbol.toStringTag');
+$replace('function SYt(){', <<<'JS'
+function zincTelegramBindingAdmin(){
+  const {i18n}=jy("settings"), zh=(i18n.resolvedLanguage || i18n.language || "").startsWith("zh");
+  const [email,setEmail]=H.useState(""),[result,setResult]=H.useState(null),[confirm,setConfirm]=H.useState(false),[busy,setBusy]=H.useState(false);
+  const run=async action=>{
+    const target=email.trim();
+    if(!target || busy) return;
+    setBusy(true);setConfirm(false);setResult(null);
+    try {
+      const res=await RL(CT+"/telegram/service-binding",{email:target,action});
+      if(typeof res?.data?.linked!=="boolean") throw new Error();
+      setResult({linked:res.data.linked,removed:action==="unbind"&&!res.data.linked});
+    } catch(err){setResult({error:err?.response?.status===404?(zh?"未找到该邮箱对应的账户。":"No account found for this email."):(zh?"操作失败，请检查邮箱或稍后重试。":"Check the email and try again.")});}
+    finally{setBusy(false);}
+  };
+  const button=(label,action,disabled=false)=>Q.jsx("button",{type:"button",className:"rounded-md border px-3 py-2 text-sm disabled:opacity-50",disabled,onClick:action,children:label},label);
+  return Q.jsxs("section",{className:"space-y-3 border-t pt-4",children:[
+    Q.jsx("h4",{className:"text-base font-semibold",children:zh?"用户服务通知 · 绑定管理":"Service notifications · Manage bindings"}),
+    Q.jsx("p",{className:"text-sm text-muted-foreground",children:zh?"管理 @ZincNetNotifyBot 的用户绑定。解绑会停止该账户在服务 Bot 的到期提醒和查询，不影响邮件或管理员节点告警。":"Manage links for @ZincNetNotifyBot. Unlinking disables its reminders and account queries for this user."}),
+    Q.jsx("label",{htmlFor:"zinc-service-binding-email",className:"text-sm font-medium",children:zh?"用户登录邮箱":"Account email"}),
+    Q.jsxs("div",{className:"flex flex-wrap items-center gap-2",children:[
+      Q.jsx(u8e,{id:"zinc-service-binding-email",type:"email",className:"w-full sm:max-w-sm",value:email,disabled:busy,onChange:e=>{setEmail(e.target.value);setResult(null);setConfirm(false)}}),
+      button(zh?"查询绑定":"Check binding",()=>run("status"),busy||!email.trim()),
+      result?.linked&&!confirm&&button(zh?"解除绑定":"Unlink",()=>setConfirm(true),busy),
+      confirm&&button(zh?"确认解除绑定":"Confirm unlink",()=>run("unbind"),busy),
+      confirm&&button(zh?"取消":"Cancel",()=>setConfirm(false),busy)
+    ]}),
+    Q.jsx("p",{role:"status",className:"text-sm",children:busy?(zh?"处理中…":"Working…"):confirm?(zh?"确认解除此邮箱账户的服务 Bot 绑定？":"Unlink the service bot for this account?"):result?.error??(result?.removed?(zh?"已解除绑定。":"Binding removed."):result?(result.linked?(zh?"已绑定。":"Linked."):(zh?"未绑定。":"Not linked.")):"")})
+  ]});
+}
+function SYt(){
+JS);
+
 
 $manifest['index.html']['file'] = $patched;
 foreach (["$root/$patched" => $js, $manifestPath => json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n"] as $path => $content) {
