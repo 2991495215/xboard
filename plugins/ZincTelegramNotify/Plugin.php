@@ -5,6 +5,7 @@ namespace Plugin\ZincTelegramNotify;
 use App\Models\GiftCardCode;
 use App\Models\GiftCardTemplate;
 use App\Models\User;
+use App\Services\AuthService;
 use App\Services\Plugin\AbstractPlugin;
 use App\Services\Plugin\PluginConfigService;
 use Illuminate\Console\Scheduling\Schedule;
@@ -17,6 +18,57 @@ use Illuminate\Support\Str;
 class Plugin extends AbstractPlugin
 {
     private const TABLE = 'zinc_telegram_subscriptions';
+
+    private static function loginEnabled(): bool
+    {
+        return (bool) (admin_setting('zinc_notify_bot_token') && admin_setting('zinc_notify_webhook_secret'));
+    }
+
+    public static function loginStatus()
+    {
+        return response()->json(['data' => ['enabled' => self::loginEnabled()]])->header('Cache-Control', 'no-store');
+    }
+
+    public static function login(Request $request)
+    {
+        abort_unless(self::loginEnabled(), 404);
+        $code = $request->input('code');
+        abort_unless(is_string($code) && preg_match('/\A[A-Fa-f0-9]{12}\z/', $code), 422, 'Invalid or expired Telegram login code.');
+        $key = 'zinc-notify:login:' . hash('sha256', strtoupper($code));
+        $auth = Cache::lock($key . ':lock', 10)->block(3, function () use ($key) {
+            $identity = Cache::pull($key);
+            if (!$identity) return null;
+
+            return DB::transaction(function () use ($identity) {
+                $binding = DB::table(self::TABLE)->where('chat_id', $identity['chat'])->lockForUpdate()->first();
+                if ((int) ($binding->user_id ?? 0) !== $identity['user']) return null;
+                $user = User::whereKey($identity['user'])->where('banned', false)->lockForUpdate()->first();
+                if (!$user) return null;
+
+                return (new AuthService($user))->generateAuthData('telegram-login');
+            });
+        });
+        abort_unless($auth, 422, 'Invalid or expired Telegram login code.');
+
+        return response()->json(['data' => $auth])->header('Cache-Control', 'no-store');
+    }
+
+    private static function sendLoginCode(int $chat): void
+    {
+        $binding = DB::table(self::TABLE)->where('chat_id', $chat)->first();
+        $userId = (int) ($binding->user_id ?? 0);
+        if (!$userId || !User::whereKey($userId)->where('banned', false)->exists()) {
+            self::send($chat, '此 Telegram 账号没有可登录的绑定。请先在 ZINC NET 个人中心绑定。');
+            return;
+        }
+
+        $code = strtoupper(bin2hex(random_bytes(6)));
+        $key = 'zinc-notify:login:' . hash('sha256', $code);
+        Cache::put($key, ['chat' => $chat, 'user' => $userId], now()->addMinutes(5));
+        if (!self::send($chat, "ZINC NET 登录验证码：{$code}\n请仅输入到你刚打开的 ZINC NET 登录页面。验证码 5 分钟内有效，不要转发。")) {
+            Cache::forget($key);
+        }
+    }
 
     private static function bindingKey(int $userId): string
     {
@@ -77,6 +129,13 @@ class Plugin extends AbstractPlugin
         $sender = $request->input('message.from.id');
         $text = $request->input('message.text');
         if ($request->input('message.chat.type') !== 'private' || !is_int($chat) || $chat <= 0 || $chat !== $sender || !is_string($text)) {
+            return response()->noContent();
+        }
+
+        if ($text === '/start login' || $text === '/login') {
+            if (self::loginEnabled() && Cache::add('zinc-notify:login-rate:' . $chat, true, 5)) {
+                self::sendLoginCode($chat);
+            }
             return response()->noContent();
         }
 

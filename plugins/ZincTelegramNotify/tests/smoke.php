@@ -13,12 +13,14 @@ require_once dirname(__DIR__, 3) . '/app/Services/GiftCardService.php';
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Plugin\ZincTelegramNotify\Plugin;
 
-config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'cache.default' => 'array']);
+config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'database.connections.sqlite.url' => null, 'cache.default' => 'array']);
+DB::purge('sqlite');
 Http::preventStrayRequests();
 Http::fake(['api.telegram.org/*' => Http::response(['ok' => true])]);
 Schema::create('v2_user', function (Blueprint $table) {
@@ -33,6 +35,11 @@ Schema::create('v2_user', function (Blueprint $table) {
     $table->boolean('banned')->default(false);
 });
 (require glob(dirname(__DIR__) . '/database/migrations/*.php')[0])->up();
+(require dirname(__DIR__, 3) . '/database/migrations/2019_12_14_000001_create_personal_access_tokens_table.php')->up();
+Schema::table('personal_access_tokens', function (Blueprint $table) {
+    $table->string('ip')->nullable();
+    $table->text('ua')->nullable();
+});
 DB::table('v2_user')->insert(['id' => 42, 'expired_at' => time() + 3600]);
 DB::table('v2_user')->insert(['id' => 43, 'expired_at' => null]);
 (require glob(dirname(__DIR__, 3) . '/database/migrations/*create_gift_card_tables.php')[0])->up();
@@ -62,6 +69,25 @@ function update(string $text, string $secret = 'test-secret', string $type = 'pr
     return Request::create('/', 'POST', ['message' => ['text' => $text, 'chat' => ['type' => $type, 'id' => 123], 'from' => ['id' => $sender]]], [], [], ['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN' => $secret]);
 }
 
+function requestLoginCode(): string
+{
+    Cache::forget('zinc-notify:login-rate:123');
+    Plugin::webhook(update('/start login'));
+    $text = Http::recorded()->last()[0]['text'];
+    expect(preg_match('/验证码：([A-F0-9]{12})/', $text, $match) === 1, 'A bound private user did not receive a login code');
+    return $match[1];
+}
+
+function exchangeLoginCode(string $code, bool $allowed = false): void
+{
+    try {
+        $response = Plugin::login(Request::create('/', 'POST', ['code' => $code]));
+        expect($allowed && str_starts_with($response->getData()->data->auth_data, 'Bearer '), 'Unexpected login result');
+    } catch (Symfony\Component\HttpKernel\Exception\HttpException $e) {
+        expect(!$allowed && $e->getStatusCode() === 422, 'Unexpected code rejection');
+    }
+}
+
 $request = Request::create('/');
 $request->setUserResolver(fn () => (object) ['id' => 42, 'banned' => false]);
 $url = Plugin::link($request)->getData()->data->url;
@@ -80,6 +106,17 @@ Plugin::webhook(update('领取个人试用码'));
 expect(App\Models\GiftCardCode::count() === 0, 'Unbound user received a code');
 Plugin::webhook(update($command));
 expect((int) DB::table('zinc_telegram_subscriptions')->value('user_id') === 42, 'Binding not saved');
+$code = requestLoginCode();
+exchangeLoginCode(strtolower($code), true);
+exchangeLoginCode($code);
+expect((int) DB::table('personal_access_tokens')->sole()->tokenable_id === 42, 'Wrong XBoard account signed in');
+$code = requestLoginCode();
+DB::table('v2_user')->where('id', 42)->update(['banned' => true]);
+exchangeLoginCode($code);
+DB::table('v2_user')->where('id', 42)->update(['banned' => false]);
+$code = requestLoginCode();
+Cache::forget('zinc-notify:login:' . hash('sha256', $code));
+exchangeLoginCode($code);
 Plugin::sendExpiryReminders();
 Plugin::sendExpiryReminders();
 expect(Http::recorded(fn ($request) => str_contains($request['text'], '到期。'))->count() === 1, 'Expiry reminder was omitted or duplicated');
@@ -101,7 +138,9 @@ expect(App\Models\GiftCardCode::count() === 1, 'A new code was issued after rede
 expect(!$card->fresh()->isAvailable(), 'A redeemed code remained usable');
 DB::table('v2_user')->where('id', 43)->update(['expired_at' => time() - 1]);
 expect(!$template->checkUsageLimit(App\Models\User::find(43)), 'Account can redeem again after expiry');
+$code = requestLoginCode();
 Plugin::webhook(update('/stop'));
+exchangeLoginCode($code);
 Plugin::webhook(update($command));
 expect(DB::table('zinc_telegram_subscriptions')->count() === 0, 'Stop or one-time link failed');
 echo "subscription smoke test passed\n";
