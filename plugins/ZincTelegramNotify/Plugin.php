@@ -112,7 +112,7 @@ class Plugin extends AbstractPlugin
             $templateId = (int) (app(PluginConfigService::class)->getDbConfig('zinc_telegram_notify')['trial_template_id'] ?? 0);
             $rows = [['查询流量', '订阅状态'], ['解除绑定']];
             if ($templateId > 0) {
-                array_splice($rows, 1, 0, [['获取优惠码']]);
+                array_splice($rows, 1, 0, [['领取个人试用码']]);
             }
             $keyboard = self::menu($rows);
             if ($text === '/stop' || ($text === '确认解除绑定' && Cache::pull($pending) === $userId)) {
@@ -129,7 +129,7 @@ class Plugin extends AbstractPlugin
                 $reply = match ($text) {
                     '查询流量', '/traffic' => $user ? self::traffic($user) : '此账户不可查询，请登录 ZINC NET 查看。',
                     '订阅状态', '/status' => $user ? self::status($user) : '此账户不可查询，请登录 ZINC NET 查看。',
-                    '获取优惠码', '/trial' => self::claimTrial($userId, $chat, $templateId),
+                    '领取个人试用码', '获取优惠码', '/trial' => self::claimTrial($userId, $chat, $templateId),
                     '取消' => '已取消，绑定保持不变。',
                     default => '已绑定 ZINC NET 账户。请选择要使用的功能。',
                 };

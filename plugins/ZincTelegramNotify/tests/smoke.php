@@ -76,15 +76,15 @@ try {
 Plugin::webhook(update($command, type: 'group'));
 Plugin::webhook(update($command, sender: 456));
 expect(DB::table('zinc_telegram_subscriptions')->count() === 0, 'Nonprivate update was accepted');
-Plugin::webhook(update('获取优惠码'));
+Plugin::webhook(update('领取个人试用码'));
 expect(App\Models\GiftCardCode::count() === 0, 'Unbound user received a code');
 Plugin::webhook(update($command));
 expect((int) DB::table('zinc_telegram_subscriptions')->value('user_id') === 42, 'Binding not saved');
 Plugin::sendExpiryReminders();
 Plugin::sendExpiryReminders();
 expect(Http::recorded(fn ($request) => str_contains($request['text'], '到期。'))->count() === 1, 'Expiry reminder was omitted or duplicated');
-expect(Http::recorded(fn ($request) => in_array(['获取优惠码'], $request['reply_markup']['keyboard'] ?? [], true))->count() === 1, 'Missing trial button');
-Plugin::webhook(update('获取优惠码'));
+expect(Http::recorded(fn ($request) => in_array(['领取个人试用码'], $request['reply_markup']['keyboard'] ?? [], true))->count() === 1, 'Missing trial button');
+Plugin::webhook(update('领取个人试用码'));
 Plugin::webhook(update('/trial'));
 $card = App\Models\GiftCardCode::sole();
 expect(Http::recorded(fn ($request) => str_contains($request['text'], $card->code))->count() === 2, 'Repeat claim did not return the same code');
