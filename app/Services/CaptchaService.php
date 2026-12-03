@@ -8,15 +8,21 @@ use ReCaptcha\ReCaptcha;
 
 class CaptchaService
 {
+    public function required(string $scene): bool
+    {
+        return (bool) admin_setting('captcha_enable', 0)
+            && (bool) admin_setting('captcha_' . $scene . '_enable', 1);
+    }
+
     /**
      * 验证人机验证码
      *
      * @param Request $request 请求对象
      * @return array [是否通过, 错误消息]
      */
-    public function verify(Request $request): array
+    public function verify(Request $request, string $scene = 'registration'): array
     {
-        if (!(int) admin_setting('captcha_enable', 0)) {
+        if (!$this->required($scene)) {
             return [true, null];
         }
 

@@ -240,12 +240,12 @@ check(app(LoginService::class)->login($member->email, $password['password'])[0],
 
 admin_setting(['google_login_enabled' => true, 'google_enrollment_enabled' => true, 'captcha_enable' => 1, 'captcha_type' => 'turnstile', 'email_verify' => 1]);
 $ip = '203.0.113.20';
-$enroll = function (array $claims) use ($authorize, $passport, $ip) {
+$enroll = function (array $claims, string $ip = '203.0.113.20') use ($authorize, $passport) {
     [$browser, $callback] = $authorize(claims: $claims + ['email_verified' => true], ip: $ip, allowSignup: true);
     send($callback, browser: $browser, ip: $ip);
     return [$browser, send($passport . 'finish', 'POST', browser: $browser, ip: $ip)];
 };
-$complete = fn ($browser, $data = [], $site = 'https://test.example') => send($passport . 'complete', 'POST', $data, browser: $browser, site: $site, ip: $ip);
+$complete = fn ($browser, $data = [], $site = 'https://test.example', $ip = '203.0.113.20') => send($passport . 'complete', 'POST', $data, browser: $browser, site: $site, ip: $ip);
 $captcha = ['turnstile_token' => 'test-captcha'];
 [$browser, $stage] = $enroll(['sub' => 'new-gmail', 'email' => 'new@gmail.com']);
 $stage = payload($stage);
@@ -274,6 +274,16 @@ payload($complete($browser, $captcha), 422);
 Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', 'external@example.test'), 123456, 300);
 $verified = AuthService::findUserByBearerToken(payload($complete($browser, $captcha + ['email_code' => '123456']))['auth_data']);
 check($verified?->email === 'external@example.test', 'Site-verified external email could not enroll');
+admin_setting(['captcha_registration_enable' => 0, 'captcha_login_enable' => 1, 'captcha_reset_enable' => 1]);
+[$browser, $stage] = $enroll(['sub' => 'unprotected-signup', 'email' => 'unprotected-signup@gmail.com'], '203.0.113.21');
+$stage = payload($stage);
+check($stage['next'] === 'signup' && !$stage['captcha'], 'Google enrollment ignored the disabled registration CAPTCHA');
+$verified = AuthService::findUserByBearerToken(payload($complete($browser, [], ip: '203.0.113.21'))['auth_data']);
+check($verified?->email === 'unprotected-signup@gmail.com', 'Google enrollment required CAPTCHA from another scope');
+admin_setting(['captcha_registration_enable' => 1]);
+[$browser, $stage] = $enroll(['sub' => 'reprotected-signup', 'email' => 'reprotected-signup@gmail.com'], '203.0.113.22');
+check(payload($stage)['captcha'], 'Google enrollment ignored the enabled registration CAPTCHA');
+payload($complete($browser, [], ip: '203.0.113.22'), 400);
 admin_setting(['stop_register' => 1]);
 [, $stage] = $enroll(['sub' => 'closed', 'email' => 'closed@gmail.com']);
 check(payload($stage)['next'] === 'closed' && !User::byEmail('closed@gmail.com')->exists(), 'Closed site created a new account');

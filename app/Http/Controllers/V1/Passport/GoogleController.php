@@ -8,6 +8,7 @@ use App\Services\Auth\GoogleIdentity;
 use App\Services\Auth\LoginService;
 use App\Services\Auth\RegisterService;
 use App\Services\AuthService;
+use App\Services\CaptchaService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -192,7 +193,7 @@ class GoogleController extends Controller
             return $this->fail([403, 'Google cannot be connected to this account.'])->header('Cache-Control', 'no-store');
         }
 
-        $captcha = (bool) admin_setting('captcha_enable', false);
+        $captcha = app(CaptchaService::class)->required('registration');
         if (!$account && (!$allowSignup || admin_setting('stop_register', false) || ($captcha && admin_setting('captcha_type') !== 'turnstile'))) {
             return $this->success(['next' => admin_setting('stop_register', false) ? 'closed' : 'manual'])
                 ->header('Cache-Control', 'no-store')->cookie($this->cookie('', -1));
