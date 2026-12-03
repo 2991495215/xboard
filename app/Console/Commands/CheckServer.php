@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Jobs\SendTelegramJob;
 use App\Models\Server;
 use App\Services\TelegramService;
 use Illuminate\Console\Command;
@@ -40,6 +41,7 @@ class CheckServer extends Command
 
         $sameRun = $elapsed === $interval && ($state['interval'] ?? null) === $interval
             && ($state['threshold'] ?? null) === $threshold;
+        $channel = TelegramService::channelTarget(admin_setting('telegram_discuss_link'));
         $nodes = [];
         $servers = Server::where('enabled', true)
             ->where(fn ($q) => $q->whereNull('parent_id')->orWhere('parent_id', 0))
@@ -57,6 +59,13 @@ class CheckServer extends Command
                         $server->name,
                         $server->host
                     ));
+                    if ($channel !== null && $server->show) {
+                        SendTelegramJob::dispatch($channel, sprintf(
+                            "ZINC NET 节点%s\n节点：%s",
+                            $offline ? '失联' : '恢复',
+                            $server->name
+                        ), true);
+                    }
                     $previous['offline'] = $offline;
                     $count = 0;
                 } catch (\Throwable $e) {

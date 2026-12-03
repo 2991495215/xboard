@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Admin;
 
 use App\Models\Order;
+use App\Services\TelegramService;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ConfigSave extends FormRequest
@@ -79,7 +80,7 @@ class ConfigSave extends FormRequest
         'telegram_webhook_url' => 'nullable|url',
         'telegram_discuss_id' => '',
         'telegram_channel_id' => '',
-        'telegram_discuss_link' => 'nullable|url',
+        'telegram_discuss_link' => ['nullable', 'url', 'regex:' . TelegramService::CHANNEL_LINK_PATTERN],
         // app
         'windows_version' => '',
         'windows_download_url' => '',
@@ -140,7 +141,8 @@ class ConfigSave extends FormRequest
             'server_token.min' => '通讯密钥长度必须大于16位',
             'tos_url.url' => '服务条款URL格式不正确，必须携带http(s)://',
             'telegram_webhook_url.url' => 'Telegram Webhook地址格式不正确，必须携带http(s)://',
-            'telegram_discuss_link.url' => 'Telegram群组地址必须为URL格式，必须携带http(s)://',
+            'telegram_discuss_link.url' => '请输入完整的 Telegram 频道链接。',
+            'telegram_discuss_link.regex' => '请填写公开频道链接（https://t.me/频道用户名）或私密频道消息链接（https://t.me/c/频道ID/消息ID）；邀请链接不能用于发帖。',
             'logo.url' => 'LOGO URL格式不正确，必须携带https(s)://',
             'secure_path.min' => '后台路径长度最小为8位',
             'secure_path.regex' => '后台路径只能为字母或数字',

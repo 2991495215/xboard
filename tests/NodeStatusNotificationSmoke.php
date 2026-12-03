@@ -3,6 +3,7 @@
 use App\Http\Controllers\V2\Admin\ConfigController;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Jobs\SendTelegramJob;
+use App\Services\TelegramService;
 use App\Utils\CacheKey;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\Request;
@@ -10,6 +11,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -21,16 +23,16 @@ config([
     'cache.default' => 'array',
     'cache.stores.redis' => ['driver' => 'array'],
 ]);
-DB::statement('CREATE TABLE v2_server (id INTEGER PRIMARY KEY, name TEXT, host TEXT, type TEXT, enabled BOOLEAN, parent_id INTEGER)');
+DB::statement('CREATE TABLE v2_server (id INTEGER PRIMARY KEY, name TEXT, host TEXT, type TEXT, enabled BOOLEAN, parent_id INTEGER, show BOOLEAN)');
 DB::statement('CREATE TABLE v2_user (id INTEGER PRIMARY KEY, is_admin BOOLEAN, is_staff BOOLEAN, telegram_id INTEGER)');
 DB::statement('CREATE TABLE v2_settings (id INTEGER PRIMARY KEY, name TEXT UNIQUE, value TEXT, created_at TEXT, updated_at TEXT)');
 DB::statement('CREATE TABLE v2_subscribe_templates (name TEXT, content TEXT)');
 DB::table('v2_settings')->insert(['name' => 'storefront_pricing_currency', 'value' => 'USD']);
 DB::table('v2_user')->insert(['is_admin' => 1, 'is_staff' => 0, 'telegram_id' => 123]);
 DB::table('v2_server')->insert([
-    ['id' => 1, 'name' => 'Smoke Node', 'host' => 'node.test', 'type' => 'vless', 'enabled' => 1, 'parent_id' => 0],
-    ['id' => 2, 'name' => 'Alias', 'host' => 'alias.test', 'type' => 'vless', 'enabled' => 1, 'parent_id' => 1],
-    ['id' => 3, 'name' => 'Disabled', 'host' => 'disabled.test', 'type' => 'vless', 'enabled' => 0, 'parent_id' => null],
+    ['id' => 1, 'name' => 'Smoke Node', 'host' => 'node.test', 'type' => 'vless', 'enabled' => 1, 'parent_id' => 0, 'show' => 1],
+    ['id' => 2, 'name' => 'Alias', 'host' => 'alias.test', 'type' => 'vless', 'enabled' => 1, 'parent_id' => 1, 'show' => 1],
+    ['id' => 3, 'name' => 'Disabled', 'host' => 'disabled.test', 'type' => 'vless', 'enabled' => 0, 'parent_id' => null, 'show' => 1],
 ]);
 Queue::fake();
 $heartbeat = CacheKey::get('SERVER_VLESS_LAST_CHECK_AT', 1);
@@ -84,5 +86,29 @@ assert($fetch()['server_status_push_threshold'] === 2);
 $check(383, false, 2);
 $check(389, false, 2); // The missed 386 sample breaks the streak.
 $check(392, false, 3);
+assert(TelegramService::channelTarget('https://t.me/example_status') === '@example_status');
+assert(TelegramService::channelTarget('https://t.me/c/123456789/8?single') === -1000123456789);
+assert(validator(['telegram_discuss_link' => 'https://t.me/+secret'], ConfigSave::RULES)->fails());
+assert(validator(['telegram_discuss_link' => 'https://example.test/status'], ConfigSave::RULES)->fails());
+$save(['telegram_discuss_link' => 'https://t.me/example_status']);
+assert($fetch()['telegram_discuss_link'] === 'https://t.me/example_status');
+$check(395, true, 3);
+$check(398, true, 5);
+$job = Queue::pushed(SendTelegramJob::class)[4];
+$text = (new ReflectionProperty($job, 'text'))->getValue($job);
+assert(str_contains($text, '恢复') && str_contains($text, 'Smoke Node') && !str_contains($text, 'node.test'));
+Http::preventStrayRequests();
+Http::fake(['*getChat*' => Http::sequence()->push(['ok' => true, 'result' => ['type' => 'channel', 'id' => -1000123456789]])->push(['ok' => true, 'result' => ['type' => 'supergroup', 'id' => -1000123456789]]), '*sendMessage*' => Http::response(['ok' => true])]);
+$job->handle();
+assert(Http::recorded(fn ($request) => str_contains($request->url(), '/sendMessage') && (int) $request['chat_id'] === -1000123456789)->count() === 1);
+try {
+    $job->handle();
+    assert(false, 'A group must not receive the channel alert');
+} catch (RuntimeException $e) {
+    assert(str_contains($e->getMessage(), 'must be a channel'));
+}
+DB::table('v2_server')->where('id', 1)->update(['show' => 0]);
+$check(401, false, 5);
+$check(404, false, 6);
 Carbon::setTestNow();
 echo "Node status settings, cadence, offline and recovery notifications passed\n";
