@@ -40,7 +40,7 @@ $app->forgetScopedInstances();
 
 foreach (['2023_03_19_000000_create_v2_tables', '2019_12_14_000001_create_personal_access_tokens_table',
     '2025_01_18_140511_create_plugins_table', '2026_03_11_000001_replace_v2_log_with_admin_audit_log',
-    '2026_12_01_000001_add_google_subject_to_users'] as $file) {
+    '2026_12_01_000001_add_google_subject_to_users', '2026_12_03_000001_add_login_metadata_to_personal_access_tokens'] as $file) {
     (require __DIR__ . '/../database/migrations/' . $file . '.php')->up();
 }
 require __DIR__ . '/../database/migrations/2023_08_14_221234_create_v2_settings_table.php';
@@ -63,13 +63,13 @@ function user(string $email, array $attributes = []): User
     ]);
 }
 
-function send(string $path, string $method = 'GET', array $data = [], ?string $browser = null, ?string $auth = null, ?string $origin = null, string $site = 'https://test.example', string $ip = '203.0.113.10')
+function send(string $path, string $method = 'GET', array $data = [], ?string $browser = null, ?string $auth = null, ?string $origin = null, string $site = 'https://test.example', string $ip = '203.0.113.10', string $forwardedFor = '192.0.2.80')
 {
     Auth::forgetGuards();
     $request = Request::create($site . $path, $method, $data,
         $browser === null ? [] : ['__Host-xboard-google' => $browser], [], [
             'HTTP_ACCEPT' => 'application/json', 'HTTP_ORIGIN' => $origin ?? $site, 'HTTP_AUTHORIZATION' => $auth ?? '',
-            'REMOTE_ADDR' => $ip,
+            'REMOTE_ADDR' => $ip, 'HTTP_X_FORWARDED_FOR' => $forwardedFor, 'HTTP_USER_AGENT' => 'Login metadata smoke',
         ]);
     return app(HttpKernel::class)->handle($request);
 }
@@ -91,6 +91,17 @@ $memberAuth = (new AuthService($member))->generateAuthData()['auth_data'];
 $otherAuth = (new AuthService($other))->generateAuthData()['auth_data'];
 $adminAuth = (new AuthService($operator))->generateAuthData()['auth_data'];
 $password = ['password' => 'local-test-password'];
+$sessionsPath = '/api/v1/user/getActiveSession';
+$legacy = $member->createToken('legacy')->accessToken;
+$passwordAuth = payload(send('/api/v1/passport/auth/login', 'POST', $password + ['email' => $member->email],
+    ip: '127.0.0.1', forwardedFor: '192.0.2.80, 2001:db8::10'))['auth_data'];
+$sessions = payload(send($sessionsPath, auth: $passwordAuth));
+check(array_keys($sessions[0]) === ['id', 'ip', 'ua', 'login_at'] && $sessions[0]['ip'] === '2001:db8::10'
+    && $sessions[0]['ua'] === 'Login metadata smoke' && $sessions[0]['login_at'] > 0, 'Password session metadata is wrong');
+check($sessions[1] === ['id' => $legacy->id, 'ip' => null, 'ua' => null, 'login_at' => $legacy->created_at->timestamp],
+    'Legacy session must keep its login time without inventing IP or device data');
+check(!in_array($sessions[0]['id'], array_column(payload(send($sessionsPath, auth: $otherAuth)), 'id'), true),
+    'Another user can see the session');
 
 $key = openssl_pkey_new(['private_key_bits' => 2048]);
 $rsa = openssl_pkey_get_details($key)['rsa'];
@@ -214,6 +225,9 @@ $member->fresh()->forceFill(['banned' => false])->save();
 send($callback, browser: $browser);
 $googleAuth = payload(send($passport . 'finish', 'POST', browser: $browser))['auth_data'];
 check(AuthService::findUserByBearerToken($googleAuth)?->id === $member->id, 'Google did not sign in the linked account');
+$googleSession = payload(send($sessionsPath, auth: $googleAuth))[0];
+check($googleSession['ip'] === '203.0.113.10' && $googleSession['ua'] === 'Login metadata smoke' && $googleSession['login_at'] > 0,
+    'Google session metadata is wrong or an untrusted forwarded IP was accepted');
 check(app(LoginService::class)->generateQuickLoginUrl(AuthService::findUserByBearerToken($googleAuth)) === null,
     'Google session can issue an unrestricted quick-login link');
 

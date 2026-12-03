@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -19,12 +20,14 @@ class AuthService
 
     public function generateAuthData(?string $name = null): array
     {
-        // Create a new Sanctum token with device info
-        $token = $this->user->createToken(
-            $name ?? Str::random(20), // token name (device identifier)
-            ['*'], // abilities
-            now()->addYear() // expiration
-        );
+        $request = request();
+        $ip = filter_var($request->ip(), FILTER_VALIDATE_IP) ?: null;
+        $agent = mb_substr(mb_scrub($request->userAgent() ?? '', 'UTF-8'), 0, 512, 'UTF-8');
+        $token = DB::transaction(function () use ($name, $ip, $agent) {
+            $token = $this->user->createToken($name ?? Str::random(20), ['*'], now()->addYear());
+            $token->accessToken->forceFill(['ip' => $ip, 'ua' => $agent === '' ? null : $agent])->saveOrFail();
+            return $token;
+        });
 
         // Format token: remove ID prefix and add Bearer
         $tokenParts = explode('|', $token->plainTextToken);
@@ -39,7 +42,13 @@ class AuthService
 
     public function getSessions(): array
     {
-        return $this->user->tokens()->get()->toArray();
+        return $this->user->tokens()->orderByDesc('id')->limit(10)
+            ->get(['id', 'ip', 'ua', 'created_at'])->map(fn (PersonalAccessToken $token) => [
+                'id' => $token->id,
+                'ip' => $token->ip,
+                'ua' => $token->ua,
+                'login_at' => $token->created_at?->timestamp,
+            ])->all();
     }
 
     public function removeSession(string $sessionId): bool
