@@ -28,7 +28,7 @@ DB::statement('CREATE TABLE v2_subscribe_templates (name TEXT, content TEXT)');
 DB::table('v2_settings')->insert(['name' => 'storefront_pricing_currency', 'value' => 'USD']);
 DB::table('v2_user')->insert(['is_admin' => 1, 'is_staff' => 0, 'telegram_id' => 123]);
 DB::table('v2_server')->insert([
-    ['id' => 1, 'name' => 'Smoke Node', 'host' => 'node.test', 'type' => 'vless', 'enabled' => 1, 'parent_id' => null],
+    ['id' => 1, 'name' => 'Smoke Node', 'host' => 'node.test', 'type' => 'vless', 'enabled' => 1, 'parent_id' => 0],
     ['id' => 2, 'name' => 'Alias', 'host' => 'alias.test', 'type' => 'vless', 'enabled' => 1, 'parent_id' => 1],
     ['id' => 3, 'name' => 'Disabled', 'host' => 'disabled.test', 'type' => 'vless', 'enabled' => 0, 'parent_id' => null],
 ]);

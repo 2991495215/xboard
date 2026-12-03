@@ -41,7 +41,9 @@ class CheckServer extends Command
         $sameRun = $elapsed === $interval && ($state['interval'] ?? null) === $interval
             && ($state['threshold'] ?? null) === $threshold;
         $nodes = [];
-        $servers = Server::where('enabled', true)->whereNull('parent_id')->orderBy('id')->get();
+        $servers = Server::where('enabled', true)
+            ->where(fn ($q) => $q->whereNull('parent_id')->orWhere('parent_id', 0))
+            ->orderBy('id')->get();
         foreach ($servers as $server) {
             $previous = $state['nodes'][$server->id] ?? ['offline' => false, 'count' => 0];
             $offline = !$server->is_online;
