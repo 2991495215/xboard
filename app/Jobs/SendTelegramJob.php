@@ -41,7 +41,7 @@ class SendTelegramJob implements ShouldQueue
     {
         $telegramService = new TelegramService();
         if ($this->channelOnly) {
-            $telegramService->sendChannelMessage($this->telegramId, $this->text);
+            $telegramService->sendGroupMessage($this->telegramId, $this->text);
         } else {
             $telegramService->sendMessage($this->telegramId, $this->text, 'markdown');
         }

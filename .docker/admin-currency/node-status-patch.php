@@ -4,7 +4,7 @@
 $manifestPath = "$root/manifest.json";
 $manifest = json_decode(file_get_contents($manifestPath), true, flags: JSON_THROW_ON_ERROR);
 $entry = $manifest['index.html']['file'];
-$patched = 'assets/index-zinc-admin-node-status-v3.js';
+$patched = 'assets/index-zinc-admin-node-status-v4.js';
 if ($entry === $patched) {
     exit;
 }
@@ -21,12 +21,12 @@ $replace('CYt={telegram_bot_enable:', 'CYt={server_status_check_interval:10,serv
 $replace('function SYt(){const{t:e}=jy("settings")', 'function SYt(){const{t:e,i18n:zincI18n}=jy("settings")');
 $replace('children:e("telegram.bot_enable.title")', 'children:zincZh?"显示旧版 Telegram 绑定引导":"Show legacy Telegram binding guide"');
 $replace('children:e("telegram.bot_enable.description")', 'children:zincZh?"只控制用户端旧版绑定引导。此开关不控制节点告警或服务通知机器人。":"Controls the legacy user guide only. It does not control node alerts or the service bot."');
-$replace('children:e("telegram.discuss_link.title")', 'children:zincZh?"Telegram 告警频道链接":"Telegram alert channel link"');
-$replace('children:e("telegram.discuss_link.description")', 'children:zincZh?"选填。现有告警机器人会把客户可见节点的失联和恢复发到该频道，个人中心也会显示入口。请给机器人频道发布权限。填 https://t.me/频道用户名，或私密频道的消息链接 https://t.me/c/频道ID/消息ID；不能填邀请链接。":"Optional. Post customer-visible node alerts to this channel and show the link in the user profile. Give the bot permission to post. Use a public channel link or a private channel message link; invite links are unsupported."');
+$replace('children:e("telegram.discuss_link.title")', 'children:zincZh?"Telegram 群组链接":"Telegram group link"');
+$replace('children:e("telegram.discuss_link.description")', 'children:zincZh?"选填。用来接收系统通知，也会在个人中心显示入口。支持公开群组或频道链接，以及私密群组或频道的消息链接。请确保机器人有发消息权限。":"Optional. Receives system notifications and provides a link in the user profile. Use a public group or channel link, or a private message link. Make sure the bot can post."');
 $replace('function SYt(){const{t:e,i18n:zincI18n}=jy("settings")', 'function SYt(){const{t:e,i18n:zincI18n}=jy("settings"),zincZh=(zincI18n.resolvedLanguage || zincI18n.language || "").startsWith("zh")');
 $anchor = 'Q.jsx($y,{control:r.control,name:"telegram_discuss_link"';
 $ui = <<<'JS'
-Q.jsxs("div",{className:"border-t pt-4",children:[Q.jsx("h4",{className:"text-base font-semibold",children:zincZh?"节点状态告警 · 管理员与频道":"Node status alerts · administrators and channel"}),Q.jsx("p",{className:"text-sm text-muted-foreground",children:zincZh?"只检查启用的主节点。详细告警私发给已绑定 Telegram 的管理员；填了下方频道链接后，同一机器人会把客户可见节点的状态发到频道。":"Checks enabled root nodes. Administrators get full details; the optional channel gets customer-visible node status."})]}),
+Q.jsxs("div",{className:"border-t pt-4",children:[Q.jsx("h4",{className:"text-base font-semibold",children:zincZh?"节点状态告警":"Node status alerts"}),Q.jsx("p",{className:"text-sm text-muted-foreground",children:zincZh?"只检查启用的主节点。详细告警私发给已绑定 Telegram 的管理员；客户可见节点的状态也会发到下方配置的 Telegram 群组或频道。":"Checks enabled root nodes. Administrators get full details; the configured group or channel gets customer-visible node status."})]}),
 ...[
   ["server_status_check_interval", "节点检查间隔（分钟）", "Check interval (minutes)", "每隔多少分钟检查一次节点是否仍在上报。默认 10 分钟。", "How often to check each node."],
   ["server_status_push_threshold", "连续确认次数（失联与恢复）", "Notification threshold (checks)", "默认 12 次。连续失联达到次数才发一条失联通知；发过失联后，连续正常达到次数才发一条恢复通知。状态反转重新计数，状态不变不重复通知。", "A node must stay offline for this many consecutive checks before one alert is sent. After an alert, recovery takes the same number of healthy checks. A reversal resets the count."]

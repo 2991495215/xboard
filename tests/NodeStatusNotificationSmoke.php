@@ -86,8 +86,8 @@ assert($fetch()['server_status_push_threshold'] === 2);
 $check(383, false, 2);
 $check(389, false, 2); // The missed 386 sample breaks the streak.
 $check(392, false, 3);
-assert(TelegramService::channelTarget('https://t.me/example_status') === '@example_status');
-assert(TelegramService::channelTarget('https://t.me/c/123456789/8?single') === -1000123456789);
+assert(TelegramService::groupTarget('https://t.me/example_status') === '@example_status');
+assert(TelegramService::groupTarget('https://t.me/c/123456789/8?single') === -1000123456789);
 assert(validator(['telegram_discuss_link' => 'https://t.me/+secret'], ConfigSave::RULES)->fails());
 assert(validator(['telegram_discuss_link' => 'https://example.test/status'], ConfigSave::RULES)->fails());
 $save(['telegram_discuss_link' => 'https://t.me/example_status']);
@@ -98,14 +98,17 @@ $job = Queue::pushed(SendTelegramJob::class)[4];
 $text = (new ReflectionProperty($job, 'text'))->getValue($job);
 assert(str_contains($text, '恢复') && str_contains($text, 'Smoke Node') && !str_contains($text, 'node.test'));
 Http::preventStrayRequests();
-Http::fake(['*getChat*' => Http::sequence()->push(['ok' => true, 'result' => ['type' => 'channel', 'id' => -1000123456789]])->push(['ok' => true, 'result' => ['type' => 'supergroup', 'id' => -1000123456789]]), '*sendMessage*' => Http::response(['ok' => true])]);
+Http::fake(['*getChat*' => Http::sequence()->push(['ok' => true, 'result' => ['type' => 'channel', 'id' => -1000123456789]])->push(['ok' => true, 'result' => ['type' => 'supergroup', 'id' => -1000123456790]])->push(['ok' => true, 'result' => ['type' => 'private', 'id' => 123]]), '*sendMessage*' => Http::response(['ok' => true])]);
 $job->handle();
 assert(Http::recorded(fn ($request) => str_contains($request->url(), '/sendMessage') && (int) $request['chat_id'] === -1000123456789)->count() === 1);
+
+$job->handle();
+assert(Http::recorded(fn ($request) => str_contains($request->url(), '/sendMessage') && (int) $request['chat_id'] === -1000123456790)->count() === 1);
 try {
     $job->handle();
-    assert(false, 'A group must not receive the channel alert');
+    assert(false, 'A private chat must not receive a group notification');
 } catch (RuntimeException $e) {
-    assert(str_contains($e->getMessage(), 'must be a channel'));
+    assert(str_contains($e->getMessage(), 'must be a group or channel'));
 }
 DB::table('v2_server')->where('id', 1)->update(['show' => 0]);
 $check(401, false, 5);
