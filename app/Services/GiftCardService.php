@@ -79,11 +79,6 @@ class GiftCardService
             ];
         }
 
-        $recipient = $this->code->metadata['telegram_trial_user_id'] ?? null;
-        if ($recipient !== null && (int) $recipient !== (int) $this->user->id) {
-            return ['can_redeem' => false, 'reason' => '此试用码只能由领取账号兑换'];
-        }
-
         if (!$this->template->checkUserConditions($this->user)) {
             return [
                 'can_redeem' => false,

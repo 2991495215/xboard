@@ -161,7 +161,7 @@ class Plugin extends AbstractPlugin
                 $batch = 'telegram-trial-' . $userId;
                 $card = GiftCardCode::where('batch_id', $batch)->first();
                 if ($card && $card->usage_count > 0) {
-                    return '这个账户的试用码已兑换。';
+                    return '此前发给你的试用码已兑换。';
                 }
                 if ($card && (!$card->isAvailable() || (int) $card->template_id !== $templateId)) {
                     return '这个账户此前领取的试用码已停用。';
@@ -175,13 +175,12 @@ class Plugin extends AbstractPlugin
                     'code' => 'TG' . strtoupper(bin2hex(random_bytes(12))),
                     'batch_id' => $batch,
                     'max_usage' => 1,
-                    'metadata' => ['telegram_trial_user_id' => $userId],
                 ]);
 
-                return "你的专属试用码：
+                return "试用礼品卡兑换码：
 {$card->code}
 
-请登录同一个 ZINC NET 账户，在个人中心兑换礼品卡。";
+请登录 ZINC NET，在个人中心兑换礼品卡。此码仅可兑换一次。";
             }, 3);
         });
     }
