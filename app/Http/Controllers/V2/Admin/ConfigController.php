@@ -177,7 +177,7 @@ class ConfigController extends Controller
                 'remind_mail_enable' => (bool) admin_setting('remind_mail_enable', false),
             ],
             'telegram' => [
-                'server_status_alerts_enabled' => (bool) admin_setting('server_status_alerts_enabled', true),
+                'server_status_alerts_enabled' => (bool) admin_setting('server_status_alerts_enabled', false),
                 'server_status_check_interval' => (int) admin_setting('server_status_check_interval', CheckServer::DEFAULT_INTERVAL),
                 'server_status_push_threshold' => (int) admin_setting('server_status_push_threshold', CheckServer::DEFAULT_THRESHOLD),
                 'telegram_bot_enable' => (bool) admin_setting('telegram_bot_enable', 0),

@@ -4,7 +4,7 @@
 $manifestPath = "$root/manifest.json";
 $manifest = json_decode(file_get_contents($manifestPath), true, flags: JSON_THROW_ON_ERROR);
 $entry = $manifest['index.html']['file'];
-$patched = 'assets/index-zinc-admin-node-status-v5.js';
+$patched = 'assets/index-zinc-admin-node-status-v6.js';
 if ($entry === $patched) {
     exit;
 }
@@ -17,7 +17,7 @@ $replace = static function (string $before, string $after) use (&$js): void {
 };
 $fields = 'server_status_alerts_enabled:uy(),server_status_check_interval:yy().int().min(1).max(1440),server_status_push_threshold:yy().int().min(1).max(1440),';
 $replace('wYt=py({telegram_bot_enable:', 'wYt=py({' . $fields . 'telegram_bot_enable:');
-$replace('CYt={telegram_bot_enable:', 'CYt={server_status_alerts_enabled:!0,server_status_check_interval:10,server_status_push_threshold:12,telegram_bot_enable:');
+$replace('CYt={telegram_bot_enable:', 'CYt={server_status_alerts_enabled:!1,server_status_check_interval:10,server_status_push_threshold:12,telegram_bot_enable:');
 $replace('function SYt(){const{t:e}=jy("settings")', 'function SYt(){const{t:e,i18n:zincI18n}=jy("settings")');
 $replace('children:e("telegram.bot_enable.title")', 'children:zincZh?"显示旧版 Telegram 绑定引导":"Show legacy Telegram binding guide"');
 $replace('children:e("telegram.bot_enable.description")', 'children:zincZh?"只控制用户端旧版绑定引导。此开关不控制节点告警或服务通知机器人。":"Controls the legacy user guide only. It does not control node alerts or the service bot."');

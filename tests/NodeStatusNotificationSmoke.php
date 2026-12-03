@@ -46,7 +46,7 @@ $save = static function (array $settings) use ($controller) {
     $request->setValidator(validator($settings, $request->rules()));
     $controller->save($request);
 };
-assert($fetch()['server_status_alerts_enabled'] === true);
+assert($fetch()['server_status_alerts_enabled'] === false);
 assert($fetch()['server_status_check_interval'] === 10);
 assert($fetch()['server_status_push_threshold'] === 12);
 assert(validator(['server_status_push_threshold' => 0], ConfigSave::RULES)->fails());
@@ -60,8 +60,7 @@ $check = static function (int $minute, bool $online, int $sent) use ($start, $he
     assert(Artisan::call('check:server') === 0);
     assert(Queue::pushed(SendTelegramJob::class)->count() === $sent);
 };
-$save(['server_status_alerts_enabled' => false, 'server_status_push_threshold' => 1]);
-assert($fetch()['server_status_alerts_enabled'] === false);
+$save(['server_status_push_threshold' => 1]);
 $check(-20, false, 0);
 $check(-10, false, 0);
 $save(['server_status_alerts_enabled' => true, 'server_status_push_threshold' => 12]);

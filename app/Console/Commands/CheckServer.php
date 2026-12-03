@@ -18,7 +18,7 @@ class CheckServer extends Command
 
     public function handle(TelegramService $telegram): void
     {
-        if (!admin_setting('server_status_alerts_enabled', true) || blank(admin_setting('telegram_bot_token'))) {
+        if (!admin_setting('server_status_alerts_enabled', false) || blank(admin_setting('telegram_bot_token'))) {
             return;
         }
 
