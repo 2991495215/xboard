@@ -106,16 +106,27 @@ class NodeWorker
         });
 
         Timer::add(10, function () {
-            $pendingNodeIds = Redis::spop('device:push_pending_nodes', 100);
-            if (empty($pendingNodeIds)) {
+            // A shared queue can contain nodes connected to a different WebSocket server.
+            $connected = NodeRegistry::getConnectedNodeIds();
+            if (!$connected) {
+                return;
+            }
+            $queue = 'device:push_pending_nodes';
+            $pendingNodeIds = array_intersect($connected, Redis::smembers($queue));
+            if (!$pendingNodeIds) {
                 return;
             }
 
             $service = app(DeviceStateService::class);
-            foreach ($pendingNodeIds as $nodeId) {
+            foreach (array_slice($pendingNodeIds, 0, 100) as $nodeId) {
                 $nodeId = (int) $nodeId;
-                if (NodeRegistry::get($nodeId) !== null) {
-                    NodeEventHandlers::pushDeviceStateToNode($nodeId, $service);
+                if (NodeRegistry::get($nodeId) !== null && Redis::srem($queue, $nodeId)) {
+                    try {
+                        NodeEventHandlers::pushDeviceStateToNode($nodeId, $service);
+                    } catch (\Throwable $e) {
+                        Redis::sadd($queue, $nodeId);
+                        report($e);
+                    }
                 }
             }
         });
