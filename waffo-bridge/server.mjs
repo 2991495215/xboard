@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { WaffoPancake, WebhookEventType } from "@waffo/pancake-ts";
+import { validatePayment } from "./payment-validation.mjs";
 
 const required = [
   "WAFFO_MERCHANT_ID",
@@ -16,6 +17,7 @@ for (const name of required) {
 
 const environment = process.env.WAFFO_ENVIRONMENT || "test";
 if (!new Set(["test", "prod"]).has(environment)) throw new Error("Invalid WAFFO_ENVIRONMENT");
+const supportedCurrencies = new Set(["CNY", "USD"]);
 
 const storeId = process.env.WAFFO_STORE_ID;
 const productId = process.env.WAFFO_PRODUCT_ID;
@@ -47,7 +49,7 @@ async function readJson(request) {
 }
 
 function amountFromCents(value) {
-  if (!Number.isInteger(value) || value < 1) throw new Error("Invalid total_amount");
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error("Invalid total_amount");
   return (value / 100).toFixed(2);
 }
 
@@ -55,32 +57,56 @@ async function checkout(input) {
   const tradeNo = String(input.trade_no || "");
   const userId = String(input.user_id || "");
   const returnUrl = String(input.return_url || "");
-  if (!tradeNo || !userId || !returnUrl.startsWith("https://")) throw new Error("Invalid checkout request");
+  const checkoutProductId = String(input.product_id || productId);
+  const currency = String(input.currency || "CNY");
+  const expiresInSeconds = input.lifetime ?? 1800;
+  if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 60 || expiresInSeconds > 1800) {
+    throw new Error("Invalid checkout lifetime");
+  }
+  if (!tradeNo || !userId || !returnUrl.startsWith("https://") ||
+      !/^PROD_[A-Za-z0-9]+$/.test(checkoutProductId) || !supportedCurrencies.has(currency)) {
+    throw new Error("Invalid checkout request");
+  }
 
   return client.checkout.authenticated.create(
     {
-      productId,
-      currency: "CNY",
+      productId: checkoutProductId,
+      currency,
+      expiresInSeconds,
       buyerIdentity: `xboard:${userId}`,
-      priceSnapshot: { amount: amountFromCents(input.total_amount), taxCategory: "digital_goods" },
+      priceSnapshot: { amount: amountFromCents(input.total_amount), taxIncluded: true, taxCategory: "digital_goods" },
       successUrl: returnUrl,
       orderMerchantExternalId: tradeNo,
       language: "zh-Hans",
       metadata: { trade_no: tradeNo, xboard_user_id: userId },
     },
-    { idempotencyKey: `xboard_${createHash("sha256").update(tradeNo).digest("hex")}` },
+    { idempotencyKey: `xboard_${createHash("sha256").update(`${tradeNo}:${checkoutProductId}:${currency}:${input.total_amount}`).digest("hex")}` },
   );
 }
 
-function verifyWebhook(input) {
+async function verifyWebhook(input) {
   const event = client.webhooks.verify(String(input.raw_body || ""), String(input.signature || ""), { environment });
   if (event.storeId !== storeId || event.mode !== environment) throw new Error("Webhook scope mismatch");
   if (event.eventType !== WebhookEventType.OrderCompleted) return { paid: false };
 
   const tradeNo = event.data.orderMerchantExternalId;
-  const callbackNo = event.data.paymentId || event.eventId;
-  if (!tradeNo || !callbackNo) throw new Error("Webhook identifiers missing");
-  return { paid: true, trade_no: tradeNo, callback_no: callbackNo };
+  if (!tradeNo || !event.data.paymentId || !event.data.orderId) throw new Error("Webhook identifiers missing");
+  const result = await client.graphql.query({
+    query: `query($id: String!) { onetimeOrder(id: $id) {
+      storeId testMode status currency orderMerchantExternalId merchantProvidedBuyerIdentity
+      onetimeProduct { id } payments { id status testMode amount { currency display } }
+    } }`,
+    variables: { id: event.data.orderId },
+  });
+  if (result.errors?.length) throw new Error("Webhook order lookup failed");
+  const expectedProductId = String(input.product_id || productId);
+  const expectedCurrency = String(input.currency || "CNY");
+  if (!/^PROD_[A-Za-z0-9]+$/.test(expectedProductId) || !supportedCurrencies.has(expectedCurrency)) {
+    throw new Error("Invalid webhook scope");
+  }
+  return validatePayment(event, result.data?.onetimeOrder, {
+    storeId, productId: expectedProductId, currency: expectedCurrency, environment,
+  });
 }
 
 const server = createServer(async (request, response) => {
@@ -95,7 +121,7 @@ const server = createServer(async (request, response) => {
       return send(response, 200, { checkout_url: result.checkoutUrl });
     }
     if (request.method === "POST" && request.url === "/verify-webhook") {
-      return send(response, 200, verifyWebhook(input));
+      return send(response, 200, await verifyWebhook(input));
     }
     return send(response, 404, { error: "Not found" });
   } catch (error) {

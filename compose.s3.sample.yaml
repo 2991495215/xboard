@@ -20,8 +20,8 @@ services:
       - PGSSLCERTMODE=disable
       - docker=true
   waffo-bridge:
-    image: security-event/xboard-waffo-bridge:0.28.0-20261111
-    build: ./waffo-bridge
+    image: ${WAFFO_IMAGE:?Set WAFFO_IMAGE to the tested local bridge}
+    pull_policy: never
     restart: unless-stopped
     network_mode: host
     cpus: "0.25"

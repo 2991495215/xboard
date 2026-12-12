@@ -1,0 +1,4 @@
+FROM security-event/xboard-waffo-bridge:0.28.0-20261111
+WORKDIR /app
+COPY --chown=node:node server.mjs payment-validation.mjs ./
+RUN node --check server.mjs && node payment-validation.mjs
