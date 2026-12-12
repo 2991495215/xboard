@@ -54,7 +54,8 @@ class ClientController extends Controller
     public function doSubscribe(Request $request, $user, $servers = null)
     {
         if ($servers === null) {
-            $servers = ServerService::getAvailableServers($user);
+            // Only subscription filters may need live status from Redis.
+            $servers = ServerService::getAvailableServers($user, includeStatus: HookManager::hasHook('client.subscribe.servers'));
             $servers = HookManager::filter('client.subscribe.servers', $servers, $user, $request);
         }
 

@@ -52,7 +52,7 @@ class ServerService
      * @param User $user
      * @return array
      */
-    public static function getAvailableServers(User $user): array
+    public static function getAvailableServers(User $user, bool $includeStatus = true): array
     {
         $servers = Server::whereJsonContains('group_ids', (string) $user->group_id)
             ->where('show', true)
@@ -62,8 +62,11 @@ class ServerService
                     ->orWhereRaw('u + d < transfer_enable');
             })
             ->orderBy('sort', 'ASC')
-            ->get()
-            ->append(['last_check_at', 'last_push_at', 'online', 'is_online', 'available_status', 'cache_key', 'server_key']);
+            ->get();
+
+        $servers->append($includeStatus
+            ? ['last_check_at', 'last_push_at', 'online', 'is_online', 'available_status', 'cache_key', 'server_key']
+            : ['server_key']);
 
         $servers = collect($servers)->map(function ($server) use ($user) {
             // 判断动态端口
