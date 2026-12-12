@@ -6,6 +6,7 @@ use App\Exceptions\ApiException;
 use Illuminate\Support\Facades\Auth;
 use Closure;
 use App\Models\User;
+use App\Services\AuthService;
 
 class Admin
 {
@@ -21,7 +22,7 @@ class Admin
         /** @var User|null $user */
         $user = Auth::guard('sanctum')->user();
         
-        if (!$user || !$user->is_admin) {
+        if (!$user || !$user->is_admin || $user->currentAccessToken()?->name === AuthService::GOOGLE_TOKEN) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
         

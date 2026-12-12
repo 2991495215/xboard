@@ -128,7 +128,9 @@ redis_reachable() {
     esac
 }
 
-if [ ! -s /www/.env ] || ! grep -qE '^INSTALLED=(1|true)$' /www/.env || echo " $* " | grep -q ' xboard:install '; then
+if [ "$ZINC_RELEASE" = true ]; then
+    echo "[entrypoint] Automatic updates disabled."
+elif [ ! -s /www/.env ] || ! grep -qE '^INSTALLED=(1|true)$' /www/.env || echo " $* " | grep -q ' xboard:install '; then
     echo "[entrypoint] Skipping xboard:update (not yet installed or running xboard:install)."
 else
     if redis_reachable; then
@@ -147,6 +149,10 @@ echo "[entrypoint] Starting services (caddy=${ENABLE_CADDY} web=${ENABLE_WEB} ho
 # Drop stale Octane/WorkerMan state files so the new master does not signal
 # PIDs left over from a previous container run (causes Swoole kill EPERM).
 rm -f /www/storage/logs/octane-server-state.json /www/storage/logs/xboard-ws-server.pid 2>/dev/null || true
-chown -R www:www /www 2>/dev/null || true
+if [ "$ZINC_RELEASE" = true ]; then
+    chown www:www /www/storage/logs
+else
+    chown -R www:www /www 2>/dev/null || true
+fi
 chown redis:redis /data 2>/dev/null || true
 exec "$@"

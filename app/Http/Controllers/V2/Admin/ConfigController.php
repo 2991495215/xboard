@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\V2\Admin;
 
+use App\Console\Commands\CheckServer;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Models\Order;
@@ -176,6 +177,9 @@ class ConfigController extends Controller
                 'remind_mail_enable' => (bool) admin_setting('remind_mail_enable', false),
             ],
             'telegram' => [
+                'server_status_alerts_enabled' => (bool) admin_setting('server_status_alerts_enabled', false),
+                'server_status_check_interval' => (int) admin_setting('server_status_check_interval', CheckServer::DEFAULT_INTERVAL),
+                'server_status_push_threshold' => (int) admin_setting('server_status_push_threshold', CheckServer::DEFAULT_THRESHOLD),
                 'telegram_bot_enable' => (bool) admin_setting('telegram_bot_enable', 0),
                 'telegram_bot_token' => admin_setting('telegram_bot_token'),
                 'telegram_webhook_url' => admin_setting('telegram_webhook_url'),
@@ -199,6 +203,9 @@ class ConfigController extends Controller
                 'email_whitelist_suffix' => admin_setting('email_whitelist_suffix', Dict::EMAIL_WHITELIST_SUFFIX_DEFAULT),
                 'email_gmail_limit_enable' => (bool) admin_setting('email_gmail_limit_enable', 0),
                 'captcha_enable' => (bool) admin_setting('captcha_enable', 0),
+                'captcha_login_enable' => (bool) admin_setting('captcha_login_enable', 1),
+                'captcha_registration_enable' => (bool) admin_setting('captcha_registration_enable', 1),
+                'captcha_reset_enable' => (bool) admin_setting('captcha_reset_enable', 1),
                 'captcha_type' => admin_setting('captcha_type', 'recaptcha'),
                 'recaptcha_key' => admin_setting('recaptcha_key', ''),
                 'recaptcha_site_key' => admin_setting('recaptcha_site_key', ''),

@@ -36,3 +36,5 @@ compose.split.yaml
 # Local payment credentials and dependencies
 /waffo-bridge/secrets/
 /waffo-bridge/node_modules/
+google-login.env
+.docker/caddy/Caddyfile.s3

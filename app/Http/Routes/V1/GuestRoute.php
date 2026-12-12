@@ -20,14 +20,17 @@ class GuestRoute
             'prefix' => 'guest'
         ], function ($router) {
             $router->post('/auth/login', static function (AuthLogin $request, CaptchaService $captcha, AuthController $auth) {
+                if (!$captcha->required('login')) {
+                    return $auth->login($request);
+                }
                 $token = $request->input('turnstile_token');
                 if (!is_string($token) || $token === '' || strlen($token) > 2048) {
                     return response()->json(['message' => __('Invalid code is incorrect')], 400);
                 }
-                if (!(int) admin_setting('captcha_enable', 0) || admin_setting('captcha_type') !== 'turnstile') {
+                if (admin_setting('captcha_type') !== 'turnstile') {
                     return response()->json(['message' => __('Invalid captcha type')], 503);
                 }
-                [$valid, $error] = $captcha->verify($request);
+                [$valid, $error] = $captcha->verify($request, 'login');
                 if (!$valid) {
                     return response()->json(['message' => $error[1]], $error[0]);
                 }

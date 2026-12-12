@@ -1,33 +1,26 @@
 # Copy to compose.yaml and select a verified image tag before deploying.
 services:
   xboard:
-    image: ${XBOARD_IMAGE:-ghcr.io/2991495215/trent30-xboard:sha-6d7df56}
+    image: ${XBOARD_IMAGE:?Set XBOARD_IMAGE to the tested local release}
+    pull_policy: never
+    env_file: ./google-login.env
     restart: unless-stopped
     network_mode: host
     cpus: "2.0"
     mem_limit: 1g
     volumes:
-      - ./.env:/www/.env
-      - ./.docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./.docker/.data/:/www/.docker/.data
+      - ./.env:/www/.env:ro
+      - ./.docker/caddy/Caddyfile.s3:/etc/caddy/Caddyfile:ro
       - ./storage/logs:/www/storage/logs
-      - ./storage/theme:/www/storage/theme
-      - ./plugins:/www/plugins
-      - ./config/horizon.php:/www/config/horizon.php:ro
-      - ./app/Services/PaymentService.php:/www/app/Services/PaymentService.php:ro
-      - ./app/Http/Routes/V1/GuestRoute.php:/www/app/Http/Routes/V1/GuestRoute.php:ro
-      - ./app/Http/Controllers/V1/User/KnowledgeController.php:/www/app/Http/Controllers/V1/User/KnowledgeController.php:ro
-      - ./app/Http/Controllers/V1/Guest/ServerController.php:/www/app/Http/Controllers/V1/Guest/ServerController.php:ro
       - redis-data:/data
     environment:
       - RESOURCE_PROFILE=minimal
+      - OCTANE_WORKERS=4
       - ENABLE_HORIZON=true
+      - PGSSLCERTMODE=disable
       - docker=true
-    post_start:
-      - command: >-
-          sh -c 'set -eu; target=/www/public/theme/Xboard; staging=/www/public/theme/.Xboard-sync; rm -rf "$$staging"; mkdir -p "$$staging"; cp -a /www/storage/theme/Xboard/. "$$staging"/; test -s "$$staging/index.html"; test -s "$$staging/dashboard.blade.php"; rm -rf "$$target"; mv "$$staging" "$$target"; chown -R www:www "$$target"'
-        user: root
   waffo-bridge:
+    image: security-event/xboard-waffo-bridge:0.28.0-20261111
     build: ./waffo-bridge
     restart: unless-stopped
     network_mode: host

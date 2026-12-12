@@ -230,14 +230,30 @@ class StatController extends Controller
     public function getStatUser(Request $request)
     {
         $request->validate([
-            'user_id' => 'required|integer'
+            'user_id' => 'required|integer',
+            'group_by_day' => 'sometimes|boolean',
         ]);
 
         $pageSize = $request->input('pageSize', 10);
-        $records = StatUser::orderBy('record_at', 'DESC')
-            ->where('user_id', $request->input('user_id'))
-            ->paginate($pageSize);
+        $query = StatUser::where('user_id', $request->input('user_id'))->orderByDesc('record_at');
 
+        if ($request->boolean('group_by_day')) {
+            $request->validate(['pageSize' => 'sometimes|integer|min:1|max:50']);
+            $query->whereIn('record_type', ['d', 'd ']);
+            $days = (clone $query)->select('record_at')->groupBy('record_at')->paginate($pageSize);
+            $records = $query->whereIn('record_at', $days->pluck('record_at'))
+                ->orderBy('server_rate')->get(['record_at', 'server_rate', 'u', 'd'])->groupBy('record_at');
+
+            return [
+                'data' => $days->getCollection()->map(fn ($day) => [
+                    'date' => date('Y-m-d', (int) $day->record_at),
+                    'records' => $records->get($day->record_at, collect())->values(),
+                ])->values(),
+                'total' => $days->total(),
+            ];
+        }
+
+        $records = $query->paginate($pageSize);
         $data = $records->items();
         return [
             'data' => $data,

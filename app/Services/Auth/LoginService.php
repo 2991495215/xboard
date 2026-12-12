@@ -3,6 +3,7 @@
 namespace App\Services\Auth;
 
 use App\Models\User;
+use App\Services\AuthService;
 use App\Services\Plugin\HookManager;
 use App\Utils\CacheKey;
 use App\Utils\Helper;
@@ -18,6 +19,12 @@ class LoginService
      * @return array [成功状态, 用户对象或错误信息]
      */
     public function login(string $email, string $password): array
+    {
+        [$ok, $result] = $this->verifyPassword($email, $password);
+        return $ok ? $this->completeLogin($result) : [false, $result];
+    }
+
+    public function verifyPassword(string $email, string $password): array
     {
         $email = User::normalizeEmail($email);
 
@@ -64,7 +71,13 @@ class LoginService
             return [false, [400, __('Incorrect email or password')]];
         }
 
-        // 检查账户状态
+        return $user->banned
+            ? [false, [400, __('Your account has been suspended')]]
+            : [true, $user];
+    }
+
+    public function completeLogin(User $user): array
+    {
         if ($user->banned) {
             return [false, [400, __('Your account has been suspended')]];
         }
@@ -139,7 +152,7 @@ class LoginService
      */
     public function generateQuickLoginUrl(User $user, ?string $redirect = null): ?string
     {
-        if (!$user || !$user->exists) {
+        if (!$user || !$user->exists || $user->currentAccessToken()?->name === AuthService::GOOGLE_TOKEN) {
             return null;
         }
 

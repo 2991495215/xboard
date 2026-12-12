@@ -3,11 +3,14 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthService
 {
+    public const GOOGLE_TOKEN = 'google-login';
+
     private User $user;
 
     public function __construct(User $user)
@@ -15,14 +18,16 @@ class AuthService
         $this->user = $user;
     }
 
-    public function generateAuthData(): array
+    public function generateAuthData(?string $name = null): array
     {
-        // Create a new Sanctum token with device info
-        $token = $this->user->createToken(
-            Str::random(20), // token name (device identifier)
-            ['*'], // abilities
-            now()->addYear() // expiration
-        );
+        $request = request();
+        $ip = filter_var($request->ip(), FILTER_VALIDATE_IP) ?: null;
+        $agent = mb_substr(mb_scrub($request->userAgent() ?? '', 'UTF-8'), 0, 512, 'UTF-8');
+        $token = DB::transaction(function () use ($name, $ip, $agent) {
+            $token = $this->user->createToken($name ?? Str::random(20), ['*'], now()->addYear());
+            $token->accessToken->forceFill(['ip' => $ip, 'ua' => $agent === '' ? null : $agent])->saveOrFail();
+            return $token;
+        });
 
         // Format token: remove ID prefix and add Bearer
         $tokenParts = explode('|', $token->plainTextToken);
@@ -37,7 +42,13 @@ class AuthService
 
     public function getSessions(): array
     {
-        return $this->user->tokens()->get()->toArray();
+        return $this->user->tokens()->orderByDesc('id')->limit(10)
+            ->get(['id', 'ip', 'ua', 'created_at'])->map(fn (PersonalAccessToken $token) => [
+                'id' => $token->id,
+                'ip' => $token->ip,
+                'ua' => $token->ua,
+                'login_at' => $token->created_at?->timestamp,
+            ])->all();
     }
 
     public function removeSession(string $sessionId): bool
@@ -60,7 +71,7 @@ class AuthService
         
         $tokenable = $accessToken?->tokenable;
         
-        return $tokenable instanceof User ? $tokenable : null;
+        return $tokenable instanceof User ? $tokenable->withAccessToken($accessToken) : null;
     }
 
     /**
@@ -71,17 +82,18 @@ class AuthService
      */
     public static function decryptAuthData(string $authorization): ?array
     {
-        $user = self::findUserByBearerToken($authorization);
-        
-        if (!$user) {
+        $token = PersonalAccessToken::findToken(str_replace('Bearer ', '', $authorization));
+        $user = $token?->tokenable;
+
+        if (!$user instanceof User) {
             return null;
         }
         
         return [
             'id' => $user->id,
             'email' => $user->email,
-            'is_admin' => (bool)$user->is_admin,
-            'is_staff' => (bool)$user->is_staff
+            'is_admin' => $token->name !== self::GOOGLE_TOKEN && (bool)$user->is_admin,
+            'is_staff' => $token->name !== self::GOOGLE_TOKEN && (bool)$user->is_staff
         ];
     }
 }

@@ -1,0 +1,16 @@
+{
+  "name": "ZINC NET Telegram 订阅通知",
+  "code": "zinc_telegram_notify",
+  "type": "feature",
+  "version": "1.0.0",
+  "description": "Opt-in subscription expiry reminders via a dedicated Telegram bot",
+  "author": "ZINC NET",
+  "config": {
+    "trial_template_id": {
+      "type": "string",
+      "default": "0",
+      "label": "领取个人试用码：套餐礼品卡模板 ID",
+      "description": "填写启用的套餐礼品卡模板 ID（不是套餐 ID）；填 0 关闭领取按钮。"
+    }
+  }
+}

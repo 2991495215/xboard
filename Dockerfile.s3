@@ -1,0 +1,17 @@
+# Keep the verified PHP/vendor and admin bundle until the next dependency upgrade.
+FROM security-event/xboard:20261111-upstream
+WORKDIR /www
+ENV ZINC_RELEASE=true
+COPY --chmod=755 .docker/entrypoint.sh /entrypoint.sh
+COPY .docker/admin-currency/ /opt/admin-patches/
+COPY app/ app/
+COPY config/ config/
+COPY database/migrations/ database/migrations/
+COPY plugins/ plugins/
+COPY plugins-core/ plugins-core/
+COPY resources/ resources/
+COPY routes/ routes/
+COPY composer.lock /opt/source.lock
+RUN php plugins/Waffo/tests/notify.php && cmp composer.lock /opt/source.lock && test ! -e .env && php /opt/admin-patches/admin-patch.php apply /www/public/assets/admin && php /opt/admin-patches/node-status-patch.php /www/public/assets/admin
+COPY --from=theme / /www/storage/theme/Xboard/
+RUN test -s storage/theme/Xboard/dashboard.blade.php && test -s storage/theme/Xboard/.vite/manifest.json && cp -a storage/theme/Xboard public/theme/Xboard

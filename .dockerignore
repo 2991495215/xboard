@@ -26,3 +26,5 @@ storage/laravels-timer-process.pid
 waffo-bridge/.env*
 waffo-bridge/secrets
 waffo-bridge/node_modules
+google-login.env
+.docker/caddy/Caddyfile.s3

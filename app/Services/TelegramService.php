@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Log;
 
 class TelegramService
 {
+    public const GROUP_LINK_PATTERN = '~\Ahttps://t\.me/(?:(?P<username>[A-Za-z][A-Za-z0-9_]{3,31})|c/(?P<id>[1-9][0-9]{0,11})/[1-9][0-9]*)/?(?:\?[^\s#]*)?\z~i';
+
     protected PendingRequest $http;
     protected string $apiUrl;
 
@@ -25,6 +27,23 @@ class TelegramService
             ->withHeaders([
                 'Accept' => 'application/json',
             ]);
+    }
+
+    public static function groupTarget(?string $link): int|string|null
+    {
+        if (!$link || !preg_match(self::GROUP_LINK_PATTERN, $link, $matches)) {
+            return null;
+        }
+        return $matches['username'] !== '' ? '@' . $matches['username'] : -1_000_000_000_000 - (int) $matches['id'];
+    }
+
+    public function sendGroupMessage(int|string $target, string $text): void
+    {
+        $chat = $this->request('getChat', ['chat_id' => $target])->result;
+        if (!in_array($chat->type, ['group', 'supergroup', 'channel'], true)) {
+            throw new \RuntimeException('Telegram notification target must be a group or channel.');
+        }
+        $this->sendMessage($chat->id, $text);
     }
 
     public function sendMessage(int $chatId, string $text, string $parseMode = ''): void

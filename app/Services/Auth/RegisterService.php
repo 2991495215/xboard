@@ -24,7 +24,7 @@ class RegisterService
      * @param Request $request 请求对象
      * @return array [是否通过, 错误消息]
      */
-    public function validateRegister(Request $request): array
+    public function validateRegister(Request $request, ?array $google = null, bool $requireEmailCode = false, ?string $verifiedEmail = null): array
     {
         $emailIdentity = User::normalizeEmail((string) $request->input('email'));
 
@@ -45,10 +45,12 @@ class RegisterService
         }
 
         // 检查验证码
-        $captchaService = app(CaptchaService::class);
-        [$captchaValid, $captchaError] = $captchaService->verify($request);
-        if (!$captchaValid) {
-            return [false, $captchaError];
+        $emailAlreadyVerified = $verifiedEmail !== null && $verifiedEmail === $emailIdentity;
+        if (!$emailAlreadyVerified) {
+            [$captchaValid, $captchaError] = app(CaptchaService::class)->verify($request);
+            if (!$captchaValid) {
+                return [false, $captchaError];
+            }
         }
 
         if (app(DisposableEmailDomains::class)->blocks($request->input('email'))) {
@@ -88,7 +90,7 @@ class RegisterService
         }
 
         // 检查邮箱验证
-        if ((int) admin_setting('email_verify', 0)) {
+        if (!$emailAlreadyVerified && ($requireEmailCode || ($google !== null ? !$google['owns_email'] : (int) admin_setting('email_verify', 0)))) {
             $emailCode = $request->input('email_code');
             if (!is_scalar($emailCode) || !preg_match('/^\d{6}$/', (string) $emailCode)) {
                 return [false, [422, __('Email verification code cannot be empty')]];
@@ -144,10 +146,13 @@ class RegisterService
      * @param Request $request 请求对象
      * @return array [成功状态, 用户对象或错误信息]
      */
-    public function register(Request $request): array
+    public function register(Request $request, ?array $google = null, bool $requireEmailCode = false, ?string $verifiedEmail = null): array
     {
+        if ($google !== null) {
+            $request->merge(['email' => $google['email'], 'password' => bin2hex(random_bytes(32))]);
+        }
         // 验证注册数据
-        [$valid, $error] = $this->validateRegister($request);
+        [$valid, $error] = $this->validateRegister($request, $google, $requireEmailCode, $verifiedEmail);
         if (!$valid) {
             return [false, $error];
         }
@@ -171,6 +176,10 @@ class RegisterService
             'password' => $password,
             'invite_user_id' => $inviteUserId,
         ]);
+        if ($google !== null) {
+            $user->google_subject = $google['subject'];
+            $user->google_binding_version = 1;
+        }
 
         // The unique index is the final guard against concurrent registrations.
         try {
@@ -178,7 +187,7 @@ class RegisterService
                 return [false, [500, __('Register failed')]];
             }
         } catch (UniqueConstraintViolationException $exception) {
-            if (User::byEmail($email)->exists()) {
+            if ($google === null && !$requireEmailCode && User::byEmail($email)->exists()) {
                 return [false, [400201, __('Email already exists')]];
             }
 
@@ -188,7 +197,7 @@ class RegisterService
         HookManager::call('user.register.after', $user);
 
         // 清除邮箱验证码
-        if ((int) admin_setting('email_verify', 0)) {
+        if ($verifiedEmail === null && ($requireEmailCode || ($google !== null ? !$google['owns_email'] : (int) admin_setting('email_verify', 0)))) {
             Cache::forget(CacheKey::get('EMAIL_VERIFY_CODE', $email));
         }
 
