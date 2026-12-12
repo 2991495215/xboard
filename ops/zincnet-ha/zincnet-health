@@ -1,0 +1,30 @@
+#!/bin/bash
+set -eu
+if [ ! -f /run/zincnet-schedule.ok ] || (( $(date +%s) - $(stat -c %Y /run/zincnet-schedule.ok) > 150 )); then
+    echo 'Local scheduler heartbeat missing' >&2
+    exit 1
+fi
+docker exec -i --user www "$1" php <<'PHP'
+<?php
+use Laravel\Horizon\Contracts\MasterSupervisorRepository;
+use Laravel\Horizon\MasterSupervisor;
+require '/www/vendor/autoload.php';
+$app = require '/www/bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$failed = [];
+if (time() - (int) @filemtime(storage_path('framework/ws-push.ok')) > 45) {
+    $failed[] = 'local push heartbeat';
+}
+$prefix = MasterSupervisor::basename() . '-';
+$masters = app(MasterSupervisorRepository::class)->all();
+if (!collect($masters)->contains(fn ($m) => str_starts_with($m->name, $prefix) && $m->status === 'running')) {
+    $failed[] = 'local Horizon';
+}
+$channel = config('database.redis.options.prefix', '') . 'node:push';
+$count = app('redis')->connection()->client()->rawCommand('PUBSUB', 'NUMSUB', $channel)[1] ?? 0;
+if ($count < 2) {
+    $failed[] = 'push subscribers below two';
+}
+echo $failed ? 'Unhealthy: ' . implode(', ', $failed) . PHP_EOL : 'Healthy' . PHP_EOL;
+exit($failed ? 1 : 0);
+PHP

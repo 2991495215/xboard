@@ -24,6 +24,10 @@ class NodeWorker
     private const HEARTBEAT_TTL = 30;
 
     private Worker $worker;
+    private \Workerman\Redis\Client $subscriber;
+    private int $subscriptionStarted;
+    private int $lastProbe = 0;
+    private string $probe;
 
     private array $handlers = [
         'pong' => [NodeEventHandlers::class, 'handlePong'],
@@ -68,6 +72,7 @@ class NodeWorker
     public function onWorkerStart(Worker $worker): void
     {
         Log::info("[WS] Worker started, pid={$worker->id}");
+        $this->probe = bin2hex(random_bytes(16));
         $this->subscribeRedis();
         $this->setupTimers();
     }
@@ -77,6 +82,13 @@ class NodeWorker
         Cache::put(self::HEARTBEAT_CACHE_KEY, time(), self::HEARTBEAT_TTL);
         Timer::add(self::HEARTBEAT_INTERVAL, function () {
             Cache::put(self::HEARTBEAT_CACHE_KEY, time(), self::HEARTBEAT_TTL);
+            // A live TCP connection alone does not prove that SUBSCRIBE survived reconnect.
+            if (time() - max($this->lastProbe, $this->subscriptionStarted) >= self::HEARTBEAT_TTL) {
+                Log::warning('[WS] Missing push heartbeat, resubscribing');
+                $this->subscriber->close();
+                $this->subscribeRedis();
+            }
+            Redis::publish('node:push', json_encode(['probe' => $this->probe]));
         });
 
         Timer::add(self::PING_INTERVAL, function () {
@@ -366,7 +378,8 @@ class NodeWorker
             $redisUri = "redis://{$host}:{$port}";
         }
 
-        $redis = new \Workerman\Redis\Client($redisUri);
+        $this->subscriptionStarted = time();
+        $redis = $this->subscriber = new \Workerman\Redis\Client($redisUri);
 
         $password = config('database.redis.default.password');
         if ($password) {
@@ -384,6 +397,14 @@ class NodeWorker
 
             $event = $payload['event'] ?? '';
             $data = $payload['data'] ?? [];
+
+            if (isset($payload['probe'])) {
+                if ($payload['probe'] === $this->probe) {
+                    $this->lastProbe = time();
+                    touch(storage_path('framework/ws-push.ok'));
+                }
+                return;
+            }
 
             // Machine-level events (e.g., sync.nodes)
             $machineId = $payload['machine_id'] ?? null;
@@ -413,6 +434,6 @@ class NodeWorker
             }
         });
 
-        Log::info("[WS] Subscribed to Redis channel: {$channel}");
+        Log::info("[WS] Subscribing to Redis channel: {$channel}");
     }
 }

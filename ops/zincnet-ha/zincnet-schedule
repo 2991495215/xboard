@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu -o pipefail
+umask 077
+exec 9>/run/xboard-schedule.lock
+flock -n 9 || exit 0
+output=$(docker exec --user www "$1" php /www/artisan schedule:run --no-ansi 2>&1) || { logger -p daemon.err -t zincnet-schedule 'schedule:run failed'; exit 1; }
+printf '%s\n' "$output" | grep -E 'Running |Skipping ' | cut -c1-150 | logger -t zincnet-schedule || true
+if grep -q 'FAIL' <<<"$output"; then
+    logger -p daemon.err -t zincnet-schedule 'scheduled command failed'
+    exit 1
+fi
+touch /run/zincnet-schedule.ok

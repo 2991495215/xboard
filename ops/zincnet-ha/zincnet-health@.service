@@ -1,0 +1,8 @@
+[Unit]
+Description=ZincNet backend health for %i
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zincnet-health %i
+TimeoutStartSec=25
