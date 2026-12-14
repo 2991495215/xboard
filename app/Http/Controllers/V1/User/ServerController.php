@@ -4,7 +4,6 @@ namespace App\Http\Controllers\V1\User;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\NodeResource;
-use App\Models\Order;
 use App\Models\ServerMachine;
 use App\Models\ServerMachineLoadHistory;
 use App\Models\StatServer;
@@ -58,15 +57,7 @@ class ServerController extends Controller
         ]);
 
         $user = $request->user();
-        if (!$user->plan_id || !(new UserService())->isAvailable($user) || !Order::query()
-            ->where('user_id', $user->id)
-            ->where('plan_id', $user->plan_id)
-            ->where('status', Order::STATUS_COMPLETED)
-            ->whereIn('type', [Order::TYPE_NEW_PURCHASE, Order::TYPE_RENEWAL, Order::TYPE_UPGRADE])
-            ->where(fn ($query) => $query->where('total_amount', '>', 0)
-                ->orWhere('balance_amount', '>', 0)
-                ->orWhere('surplus_amount', '>', 0))
-            ->exists()) {
+        if (!$user->plan_id || !(new UserService())->isAvailable($user)) {
             return response(['data' => null])->header('Cache-Control', 'private, no-store');
         }
 
