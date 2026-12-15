@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\V1\Guest;
 
 use App\Http\Controllers\Controller;
+use App\Models\Plan;
 use App\Models\Server;
 use App\Models\ServerMachine;
 use App\Services\OnlineUserService;
@@ -28,10 +29,17 @@ class ServerController extends Controller
         $trafficStatuses = ServerMachine::whereIn('id', $servers->pluck('machine_id')->filter()->unique()->values())
             ->get()->mapWithKeys(fn ($machine) => [$machine->id => $machine->trafficQuota()['status']]);
 
+        // Only publish storefront plan IDs, never private server groups.
+        $plans = Plan::where('show', true)->where('sell', true)->pluck('group_id', 'id');
+        $planIds = $servers->mapWithKeys(fn ($server) => [
+            $server->id => $plans->filter(fn ($group) => in_array((string) $group, $server->group_ids ?? [], true))->keys()->all(),
+        ]);
+
         $onlineTotal = (new OnlineUserService())->count();
         $eTag = sha1(json_encode([
             'servers' => $servers->map(fn ($server) => [
                 $server->cache_key,
+                $planIds[$server->id],
                 $trafficStatuses->get($server->machine_id ?? 0),
             ]),
             'online_total' => $onlineTotal,
@@ -42,6 +50,7 @@ class ServerController extends Controller
 
         $data = $servers->map(fn ($server) => [
             'id' => $server->id,
+            'plan_ids' => $planIds[$server->id],
             'type' => $server->type,
             'version' => $server->version,
             'name' => $server->name,

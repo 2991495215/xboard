@@ -7,6 +7,7 @@ use App\Http\Controllers\V1\Guest\PlanController;
 use App\Http\Controllers\V1\Guest\ServerController;
 use App\Http\Controllers\V1\Guest\TelegramController;
 use App\Http\Controllers\V1\User\KnowledgeController;
+use App\Http\Controllers\V1\User\NoticeController;
 use App\Http\Controllers\V1\Passport\AuthController;
 use App\Http\Requests\Passport\AuthLogin;
 use App\Services\CaptchaService;
@@ -41,6 +42,7 @@ class GuestRoute
             // Public browsing
             $router->get('/server/fetch', [ServerController::class, 'fetch']);
             $router->get('/knowledge/fetch', [KnowledgeController::class, 'fetch']);
+            $router->get('/notice/fetch', [NoticeController::class, 'fetch']);
             // Telegram
             $router->post('/telegram/webhook', [TelegramController::class, 'webhook']);
             // Payment

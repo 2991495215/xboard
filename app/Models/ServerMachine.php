@@ -50,16 +50,29 @@ class ServerMachine extends Model
 
     private function trafficCycle(int $at): int
     {
+        return $this->trafficBoundary($at)?->timestamp ?? 0;
+    }
+
+    public function nextTrafficResetDate(): ?string
+    {
+        return $this->trafficBoundary(now()->timestamp, true)?->toDateString();
+    }
+
+    private function trafficBoundary(int $at, bool $next = false): ?CarbonImmutable
+    {
         $settings = $this->trafficSettings();
         if ((int) $settings['reset_day'] === 0) {
-            return 0;
+            return null;
         }
         $now = CarbonImmutable::createFromTimestamp($at, config('app.timezone'));
         [$hour, $minute] = array_map('intval', explode(':', $settings['reset_time']));
         $boundary = fn (CarbonImmutable $month) => $month->startOfMonth()
             ->day(min($settings['reset_day'], $month->daysInMonth))->setTime($hour, $minute);
         $start = $boundary($now);
-        return ($now->lt($start) ? $boundary($now->startOfMonth()->subMonth()) : $start)->timestamp;
+        if ($next) {
+            return $now->lt($start) ? $start : $boundary($now->startOfMonth()->addMonth());
+        }
+        return $now->lt($start) ? $boundary($now->startOfMonth()->subMonth()) : $start;
     }
 
     public function recordTraffic(int $rx, int $tx, int $at): void

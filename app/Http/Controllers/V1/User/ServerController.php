@@ -81,6 +81,7 @@ class ServerController extends Controller
         }
 
         $quota = $machine->trafficQuota();
+        $quota['next_reset_date'] = $machine->nextTrafficResetDate();
         $relatedNodes = $servers
             ->filter(static fn ($item) => (int) ($item['machine_id'] ?? 0) === (int) $machine->id)
             ->map(static fn ($item) => [
