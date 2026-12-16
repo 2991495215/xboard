@@ -12,6 +12,7 @@ use App\Models\Ticket;
 use App\Models\User;
 use App\Services\Auth\LoginService;
 use App\Services\AuthService;
+use App\Services\OnlineUserService;
 use App\Services\Plugin\HookManager;
 use App\Services\UserService;
 use App\Utils\CacheKey;
@@ -130,6 +131,11 @@ class UserController extends Controller
 
     public function getSubscribe(Request $request)
     {
+        $devices = app(OnlineUserService::class)->devicesFor($request->user()->id);
+        if ($request->boolean('devices_only')) {
+            return $this->success(['online_devices' => $devices])->header('Cache-Control', 'private, no-store');
+        }
+
         $user = User::where('id', $request->user()->id)
             ->select([
                 'plan_id',
@@ -155,6 +161,7 @@ class UserController extends Controller
                 return $this->fail([400, __('Subscription plan does not exist')]);
             }
         }
+        $user['online_devices'] = $devices;
         $links = Helper::getSubscribeUrls($user['token']);
         $user['subscribe_url'] = $links[0];
         $user['subscribe_urls'] = $links;

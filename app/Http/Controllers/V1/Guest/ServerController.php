@@ -13,6 +13,11 @@ class ServerController extends Controller
 {
     public function fetch(Request $request)
     {
+        $totals = app(OnlineUserService::class)->totals();
+        if ($request->boolean('devices_only')) {
+            return response($totals)->header('Cache-Control', 'no-store');
+        }
+
         $servers = Server::where('show', true)
             ->where(function ($query) {
                 $query->whereNull('transfer_enable')
@@ -35,14 +40,13 @@ class ServerController extends Controller
             $server->id => $plans->filter(fn ($group) => in_array((string) $group, $server->group_ids ?? [], true))->keys()->all(),
         ]);
 
-        $onlineTotal = (new OnlineUserService())->count();
         $eTag = sha1(json_encode([
             'servers' => $servers->map(fn ($server) => [
                 $server->cache_key,
                 $planIds[$server->id],
                 $trafficStatuses->get($server->machine_id ?? 0),
             ]),
-            'online_total' => $onlineTotal,
+            ...$totals,
         ]));
         if (str_contains($request->header('If-None-Match', ''), $eTag)) {
             return response(null, 304);
@@ -62,7 +66,7 @@ class ServerController extends Controller
         ]);
 
         return response([
-            'online_total' => $onlineTotal,
+            ...$totals,
             'data' => $data,
         ])->header('ETag', "\"{$eTag}\"");
     }
