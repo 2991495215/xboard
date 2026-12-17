@@ -11,10 +11,12 @@ use App\Models\Plan;
 use App\Models\User;
 use App\Services\AuthService;
 use App\Services\NodeSyncService;
+use App\Services\OnlineUserService;
 use App\Services\Plugin\HookManager;
 use App\Services\UserService;
 use App\Traits\QueryOperators;
 use App\Utils\Helper;
+use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
@@ -46,42 +48,43 @@ class UserController extends Controller
         return $this->success($result);
     }
 
-    // Apply filters and sorts to the query builder.
-    private function applyFiltersAndSorts(Request $request, Builder|QueryBuilder $builder): void
+    // Resolve the live count before pagination, only when filtering or sorting by it.
+    private function deviceCountField(array $counts): Expression
     {
-        $this->applyFilters($request, $builder);
-        $this->applySorting($request, $builder);
+        $cases = [];
+        foreach ($counts as $id => $count) {
+            $cases[] = 'WHEN ' . (int) $id . ' THEN ' . ($count === null ? 'NULL' : (int) $count);
+        }
+        return DB::raw($cases ? '(CASE id ' . implode(' ', $cases) . ' ELSE 0 END)' : '(0 + 0)');
     }
 
-    // Apply filters to the query builder.
-    private function applyFilters(Request $request, Builder|QueryBuilder $builder): void
+    private function applyFiltersAndSorts(Request $request, Builder|QueryBuilder $builder, ?array $counts = null): void
     {
-        if (!$request->has('filter')) {
-            return;
+        $filters = $request->input('filter') ?? [];
+        $sorts = $request->input('sort') ?? [];
+        $fields = [];
+        if (in_array('online_count', array_column($filters, 'id'), true)
+            || in_array('online_count', array_column($sorts, 'id'), true)) {
+            $fields['online_count'] = $this->deviceCountField($counts ?? app(OnlineUserService::class)->snapshot());
         }
-
-        collect($request->input('filter'))->each(function ($filter) use ($builder) {
-            $field = $filter['id'];
-            $value = $filter['value'];
-            $logic = strtolower($filter['logic'] ?? 'and');
-
-            if ($logic === 'or') {
-                $builder->orWhere(function ($query) use ($field, $value) {
-                    $this->buildFilterQuery($query, $field, $value);
-                });
-            } else {
-                $builder->where(function ($query) use ($field, $value) {
-                    $this->buildFilterQuery($query, $field, $value);
-                });
-            }
-        });
+        foreach ($filters as $filter) {
+            $field = $fields[$filter['id']] ?? $filter['id'];
+            $method = strtolower($filter['logic'] ?? 'and') === 'or' ? 'orWhere' : 'where';
+            $builder->$method(function ($query) use ($field, $filter) {
+                $this->buildFilterQuery($query, $field, $filter['value']);
+            });
+        }
+        foreach ($sorts as $sort) {
+            $field = $fields[$sort['id']] ?? $sort['id'];
+            $builder->orderBy($field, $sort['desc'] ? 'DESC' : 'ASC');
+        }
     }
 
     // Build one filter query condition.
-    private function buildFilterQuery(Builder|QueryBuilder $query, string $field, mixed $value): void
+    private function buildFilterQuery(Builder|QueryBuilder $query, string|Expression $field, mixed $value): void
     {
         // 处理关联查询
-        if (str_contains($field, '.')) {
+        if (is_string($field) && str_contains($field, '.')) {
             if (!method_exists($query, 'whereHas')) {
                 return;
             }
@@ -143,20 +146,6 @@ class UserController extends Controller
         $this->applyQueryCondition($query, $queryField, $operator, $filterValue);
     }
 
-    // Apply sorting rules to the query builder.
-    private function applySorting(Request $request, Builder|QueryBuilder $builder): void
-    {
-        if (!$request->has('sort')) {
-            return;
-        }
-
-        collect($request->input('sort'))->each(function ($sort) use ($builder) {
-            $field = $sort['id'];
-            $direction = $sort['desc'] ? 'DESC' : 'ASC';
-            $builder->orderBy($field, $direction);
-        });
-    }
-
     // Resolve bulk operation scope and normalize user_ids.
     private function resolveScope(Request $request): array
     {
@@ -204,12 +193,14 @@ class UserController extends Controller
 
         $userModel = HookManager::filter('admin.user.fetch.query', $userModel, $request);
 
-        $this->applyFiltersAndSorts($request, $userModel);
+        $counts = app(OnlineUserService::class)->snapshot();
+        $this->applyFiltersAndSorts($request, $userModel, $counts);
 
         $users = $userModel->orderBy('id', 'desc')
             ->paginate($pageSize, ['*'], 'page', $current);
 
-        $users->getCollection()->transform(function ($user): array {
+        $users->getCollection()->transform(function ($user) use ($counts): array {
+            $user->online_count = array_key_exists($user->id, $counts) ? $counts[$user->id] : 0;
             return self::transformUserData($user);
         });
 
@@ -235,6 +226,7 @@ class UserController extends Controller
             'id.required' => '用户ID不能为空'
         ]);
         $user = User::find($request->input('id'))->load('invite_user');
+        $user->online_count = app(OnlineUserService::class)->devicesFor($user->id);
         $user = HookManager::filter('admin.user.detail', $user, $request);
         return $this->success($user);
     }

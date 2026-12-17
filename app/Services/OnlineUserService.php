@@ -16,7 +16,7 @@ class OnlineUserService
     }
 
     /** @return array<int, int|null> Unique IPs per account, or null for connections without device reports. */
-    private function snapshot(): array
+    public function snapshot(): array
     {
         return Cache::remember('online:device-counts:v1', 15, static function () {
             $connectionKeys = Redis::connection('cache')->keys('*USER_ONLINE_CONN_*');

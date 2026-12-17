@@ -11,6 +11,7 @@ use App\Models\StatServer;
 use App\Models\StatUser;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Services\OnlineUserService;
 use App\Services\StatisticalService;
 use Illuminate\Http\Request;
 
@@ -28,8 +29,7 @@ class StatController extends Controller
             return !!$server->is_online;
         })->count();
         // 获取在线设备数和在线用户数
-        $onlineDevices = User::where('t', '>=', time() - 600)
-            ->sum('online_count');
+        $onlineDevices = app(OnlineUserService::class)->totals()['online_devices'];
         $onlineUsers = User::where('t', '>=', time() - 600)
             ->count();
 
@@ -287,8 +287,7 @@ class StatController extends Controller
         })->count();
 
         // 获取在线设备数和在线用户数
-        $onlineDevices = User::where('t', '>=', time() - 600)
-            ->sum('online_count');
+        $onlineDevices = app(OnlineUserService::class)->totals()['online_devices'];
         $onlineUsers = User::where('t', '>=', time() - 600)
             ->count();
 
