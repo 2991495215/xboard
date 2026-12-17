@@ -48,6 +48,19 @@ class GuestRoute
             // Payment
             $router->match(['get', 'post'], '/payment/notify/{method}/{uuid}', [PaymentController::class, 'notify']);
             // Comm
+            $router->get('/healthz', static function () {
+                try {
+                    // Cache only successful checks, independently for each web container.
+                    $ready = cache()->store('redis')->remember('zinc:ready:' . gethostname(), 5, static function () {
+                        \Illuminate\Support\Facades\DB::select('SELECT 1');
+                        return true;
+                    });
+                } catch (\Throwable) {
+                    $ready = false;
+                }
+                return response()->json(['status' => $ready ? 'success' : 'error'], $ready ? 200 : 503)
+                    ->header('Cache-Control', 'no-store');
+            });
             $router->get('/comm/config', [CommController::class, 'config']);
         });
     }

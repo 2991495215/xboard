@@ -1,0 +1,17 @@
+[Unit]
+Description=Send ZINC NET request totals to Telegram
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=30min
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C.UTF-8
+EnvironmentFile=/var/lib/codex-ops/telegram.env
+StateDirectory=zincnet-traffic-report
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /opt/zincnet-traffic-report/zincnet-traffic-report.py
+TimeoutStartSec=3min
+Restart=on-failure
+RestartSec=2min

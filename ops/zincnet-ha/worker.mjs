@@ -1,7 +1,8 @@
 // Keep the primary on the incoming route. Extra hosts require a Worker secret.
 const downUntil = new Map();
 const verifiedUntil = new Map();
-const healthPath = '/api/v1/guest/comm/config';
+const nodeVerifiedUntil = new Map();
+const healthPath = '/api/v1/guest/healthz';
 
 function originRequest(request, node, env) {
   const url = new URL(request.url);
@@ -29,11 +30,12 @@ async function ready(node, env) {
 
 function unhealthy(id) {
   verifiedUntil.delete(id);
+  nodeVerifiedUntil.delete(id);
   downUntil.set(id, Date.now() + 15000);
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const agent = url.hostname === 'node.zinc.run';
     if (agent ? !/^\/(api\/v[12]\/server\/|ws$)/.test(url.pathname) : url.hostname !== 'net.zinc.run') {
@@ -46,6 +48,18 @@ export default {
     // ACME challenges and non-YAML tools are local to the original host.
     if (url.pathname.startsWith('/.well-known/') ||
         (url.pathname.startsWith('/ruleset/') && !url.pathname.endsWith('.yaml'))) return fetch(request);
+    const asset = !agent && request.method === 'GET' && !url.search &&
+      !['Range','Authorization','Upgrade'].some(h => request.headers.has(h)) &&
+      /^\/theme\/Xboard\/static\/[\w.-]+-[\w-]{8}\.(js|css|woff2|png|webp|svg)$/.exec(url.pathname);
+    const key = asset && new Request(url.origin + url.pathname + '?theme-cache=v1');
+    if (key) {
+      const hit = await caches.default.match(key).catch(() => null);
+      if (hit) {
+        const cached = new Response(hit.body, hit);
+        cached.headers.set('X-ZincNet-Route', 'asset-hit');
+        return cached;
+      }
+    }
     const nodes = (typeof env.ORIGINS === 'string' ? JSON.parse(env.ORIGINS) : env.ORIGINS).filter(n => n.weight > 0 && (!n.secret || env[n.secret]));
     const safe = ['GET','HEAD'].includes(request.method) && !request.headers.has('Upgrade') &&
       !/payment|notify|callback|oauth|telegram|logout|reset|authorization/i.test(url.pathname);
@@ -63,7 +77,9 @@ export default {
       let pick = (verification ? 0 : Math.random()) * pool.reduce((sum,n) => sum + n.weight, 0);
       const [node] = pool.splice(pool.findIndex(n => (pick -= n.weight) < 0), 1);
       // Before a write, choose a healthy node without replaying the body.
-      if (!safe && !(await ready(node, env))) {
+      const report = agent && request.method === 'POST';
+      const recentReport = report && nodeVerifiedUntil.get(node.id) > Date.now();
+      if (!safe && !recentReport && !(await ready(node, env))) {
         unhealthy(node.id);
         failed = true;
         continue;
@@ -80,6 +96,11 @@ export default {
         failed = true;
         continue;
       }
+      if (report && res.ok && res.headers.get('content-type')?.includes('application/json')) {
+        // Reports can vouch only for other reports. Recheck at least every 30s.
+        const checked = verifiedUntil.get(node.id);
+        if (checked) nodeVerifiedUntil.set(node.id, Math.min(Date.now() + 10000, checked + 20000));
+      }
       if (res.status < 500) downUntil.delete(node.id);
       if (res.status === 101) return res;
       if (res.status >= 500 && !request.headers.has('Upgrade')) {
@@ -93,6 +114,14 @@ export default {
       const out = new Response(res.body, res);
       out.headers.set('X-ZincNet-Origin',node.id);
       out.headers.set('X-ZincNet-Route',failed ? 'fallback' : 'weighted');
+      if (key && res.status === 200 && !out.headers.has('Set-Cookie') &&
+          !/private|no-store|no-cache/i.test(out.headers.get('Cache-Control') || '')) {
+        const types = {js:['text/javascript','application/javascript'],css:['text/css'],woff2:['font/woff2'],png:['image/png'],webp:['image/webp'],svg:['image/svg+xml']};
+        if (types[asset[1]].includes(out.headers.get('Content-Type')?.split(';')[0])) {
+          out.headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+          ctx.waitUntil(caches.default.put(key, out.clone()).catch(() => {}));
+        }
+      }
       return out;
     }
     return new Response('Temporarily unavailable', {status:503,headers:{'Cache-Control':'no-store'}});

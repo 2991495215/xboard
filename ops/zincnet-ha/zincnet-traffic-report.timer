@@ -1,0 +1,10 @@
+[Unit]
+Description=Send ZINC NET totals at midnight Asia/Shanghai
+
+[Timer]
+OnCalendar=*-*-* 00:00:15 Asia/Shanghai
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

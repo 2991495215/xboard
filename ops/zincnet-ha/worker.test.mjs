@@ -11,6 +11,29 @@ async function setup(t, handler) {
   return (await import('./worker.mjs?' + encodeURIComponent(t.name))).default;
 }
 
+test('node reports renew only node health and cannot defer probes indefinitely', async t => {
+  let now = 1000, checks = 0;
+  t.mock.method(Date, 'now', () => now);
+  const app = await setup(t, req => {
+    if (req.method === 'GET') {
+      assert.equal(new URL(req.url).pathname, '/api/v1/guest/healthz');
+      checks++;
+    }
+    return Response.json({status:'success'});
+  });
+  const post = (target='https://node.zinc.run/api/v2/server/report') => app.fetch(new Request(target,{method:'POST'}),env);
+  for (now of [1000,9000,17000,25000]) await post();
+  assert.equal(checks,1);
+  now=31001;
+  await post();
+  assert.equal(checks,2);
+  now=39000;
+  await post();
+  now=42000;
+  await post(url);
+  assert.equal(checks,3);
+});
+
 test('alternating outages still try a recently recovered origin', async t => {
   let bad = origins[0].host;
   const app = await setup(t, req => new Response('data', {status: new URL(req.url).hostname === bad ? 503 : 200}));
@@ -40,7 +63,7 @@ test('writes choose a healthy host before sending the body and never replay', as
 test('do not replay payment callbacks after timeout', async t => {
   let sends=0;
   const app=await setup(t, req => {
-    if (req.url.endsWith('/comm/config')) return Response.json({status:'success'});
+    if (req.url.endsWith('/guest/healthz')) return Response.json({status:'success'});
     sends++; throw new Error('lost response');
   });
   const res=await app.fetch(new Request('https://net.zinc.run/api/v1/guest/payment/notify/test'),env);
@@ -63,4 +86,24 @@ test('zero weight drains an origin',async t=>{
   const app=await setup(t,()=>new Response('ok'));
   const r=await app.fetch(new Request(url),{...env,ORIGINS:[{...origins[0],weight:0},origins[1]]});
   assert.equal(r.headers.get('X-ZincNet-Origin'),'s22');
+});
+
+test('only successful versioned public assets enter edge cache', async t => {
+  const saved = new Map();
+  globalThis.caches = {default:{match:async key=>saved.get(key.url)?.clone(),put:async(key,res)=>saved.set(key.url,res)}};
+  t.after(()=>delete globalThis.caches);
+  let headers={'Content-Type':'application/javascript'};
+  const app=await setup(t,()=>new Response('asset',{headers}));
+  const get=(path,options)=>app.fetch(new Request('https://net.zinc.run'+path,options),env,{waitUntil(){}});
+  const path='/theme/Xboard/static/index-12345678.js';
+  for(const route of ['/','/api/v1/user/info','/s/example',path+'?v=1','/theme/Xboard/static/index.js']) await get(route);
+  await get(path,{headers:{Authorization:'fixture'}});
+  await get(path,{headers:{Range:'bytes=0-3'}});
+  headers['Set-Cookie']='fixture'; await get(path);
+  headers={'Content-Type':'text/html'}; await get(path);
+  assert.equal(saved.size,0);
+  headers={'Content-Type':'application/javascript; charset=utf-8'};
+  assert.match((await get(path)).headers.get('Cache-Control'),/immutable/);
+  assert.equal((await get(path)).headers.get('X-ZincNet-Route'),'asset-hit');
+  assert.equal(saved.size,1);
 });
