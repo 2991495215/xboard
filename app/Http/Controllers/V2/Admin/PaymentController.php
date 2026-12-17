@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Models\Order;
 use App\Services\PaymentService;
+use App\Services\PaymentMonitor;
 use App\Utils\Helper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +15,17 @@ use Illuminate\Support\Facades\Log;
 
 class PaymentController extends Controller
 {
+    public function monitor(Request $request)
+    {
+        $data = $request->validate(['action'=>'required|in:status,check,daily', 'enabled'=>'required_if:action,daily|boolean']);
+        if ($data['action'] === 'daily') {
+            admin_setting(['payment_reconcile_daily' => (int) $data['enabled']]);
+        } elseif ($data['action'] === 'check') {
+            PaymentMonitor::enqueue('manual');
+        }
+        return $this->success(PaymentMonitor::status());
+    }
+
     public function getPaymentMethods()
     {
         $methods = [];

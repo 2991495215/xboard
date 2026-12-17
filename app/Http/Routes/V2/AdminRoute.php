@@ -229,6 +229,7 @@ class AdminRoute
                 'prefix' => 'payment'
             ], function ($router) {
                 $router->get('/fetch', [PaymentController::class, 'fetch']);
+                $router->post('/monitor', [PaymentController::class, 'monitor']);
                 $router->get('/getPaymentMethods', [PaymentController::class, 'getPaymentMethods']);
                 $router->post('/getPaymentForm', [PaymentController::class, 'getPaymentForm']);
                 $router->post('/save', [PaymentController::class, 'save']);

@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu -o pipefail
+cd "$(dirname "$0")"
+mode="${1:-preview}"
+[[ "$mode" == apply || "$mode" == preview ]] || exit 2
+# An unavailable bridge must not prevent checking the other provider.
+if [[ "$mode" == apply ]]; then
+  status=0
+  docker exec -e RECONCILE_MODE=gate -u www xboard-xboard-1 php -r "$(tail -n +2 reconcile.php)" || status=$?
+  if [[ $status == 10 ]]; then exit 0; fi
+  if [[ $status != 0 ]]; then exit "$status"; fi
+fi
+{ timeout 55 docker exec -i xboard-waffo-bridge-1 node --input-type=module < waffo.mjs 2>/dev/null || echo failed; } |
+  docker exec -i -e RECONCILE_MODE="$mode" -u www xboard-xboard-1 php -r "$(tail -n +2 reconcile.php)"
