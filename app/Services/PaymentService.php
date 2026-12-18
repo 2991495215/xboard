@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\ApiException;
+use App\Utils\Helper;
 use App\Models\Payment;
 use App\Models\Order;
 use App\Support\PricingCurrency;
@@ -134,7 +135,7 @@ class PaymentService
 
         return $this->payment->pay([
             'notify_url' => $notifyUrl,
-            'return_url' => $baseUrl . '/#/payment?trade_no=' . rawurlencode($order['trade_no']),
+            'return_url' => Helper::returnOrigin() . '/#/payment?trade_no=' . rawurlencode($order['trade_no']),
             'trade_no' => $order['trade_no'],
             'total_amount' => $order['total_amount'],
             'currency' => $order['currency'],

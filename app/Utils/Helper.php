@@ -150,6 +150,26 @@ class Helper
         }
     }
 
+    // Only browser-facing links follow the entry site. Webhooks keep the configured site URL.
+    public static function returnOrigin(): string
+    {
+        $request = request();
+        $origin = strtolower($request->headers->get('Origin') ?? ('https://' . $request->getHttpHost()));
+        foreach ((array) admin_setting('routing_sites', []) as $host) {
+            if (is_string($host) && filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
+                && $origin === 'https://' . strtolower($host)) {
+                return $origin;
+            }
+        }
+        return rtrim((string) (admin_setting('app_url') ?: config('app.url')), '/');
+    }
+
+    public static function loginLink(string $code, ?string $redirect): string
+    {
+        return self::returnOrigin() . '/#/login?verify=' . rawurlencode($code)
+            . '&redirect=' . rawurlencode($redirect ?: 'dashboard');
+    }
+
     public static function getSubscribeUrl(string $token, $subscribeUrl = null)
     {
         return self::getSubscribeUrls($token, $subscribeUrl)[0];

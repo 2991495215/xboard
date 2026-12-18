@@ -107,3 +107,63 @@ test('only successful versioned public assets enter edge cache', async t => {
   assert.equal((await get(path)).headers.get('X-ZincNet-Route'),'asset-hit');
   assert.equal(saved.size,1);
 });
+
+
+test('manual maintenance affects the visitor page only; automatic mode uses 503 on total failure', async t => {
+  const config = {weights:[{id:'s3',weight:0},{id:'s22',weight:100}], maintenance:true, auto:true};
+  let calls = 0;
+  const app = await setup(t, req => {
+    calls++;
+    if (!config.weights[0].weight) assert.equal(new URL(req.url).hostname, 'secondary.example.org');
+    return new Response('origin', {status:502});
+  });
+  const e = {...env, ROUTING:{get:async()=>config}, MAINTENANCE:{fetch:async()=>new Response('maintenance',{status:503})}};
+  const get = p => app.fetch(new Request('https://net.zinc.run'+p), e);
+  assert.equal(await (await get('/?test')).text(), 'maintenance');
+  assert.equal(calls, 0);
+  for (const p of ['/admin','/s/test','/api/v1/guest/comm/config']) assert.equal((await get(p)).status,502);
+  config.maintenance = false;
+  config.weights = origins;
+  assert.equal(await (await get('/')).text(), 'maintenance');
+  config.auto = false;
+  const before = calls;
+  assert.equal((await get('/')).status,502);
+  assert.equal(calls-before,1);
+  assert.equal((await app.fetch(new Request('https://net.zinc.run/_zinc/routing',{method:'POST'}),e)).status,403);
+});
+
+test('admin edits reject stale versions, invalid weights and unsafe domains', async () => {
+  const {RoutingAdmin} = await import('./worker.mjs');
+  const pair = n => [{id:'s3',weight:n},{id:'s22',weight:100-n}];
+  const initial = {version:1,weights:pair(40),maintenance:false,auto:true,timeout:4000,sites:['net.zinc.run']};
+  let saved;
+  const obj = new RoutingAdmin({blockConcurrencyWhile:f=>f(),storage:{get:()=>saved,put:(_,c)=>saved=c}},
+    {ORIGINS:origins,ROUTING:{get:()=>initial,put:()=>{}}});
+  const edit = patch => obj.fetch({json:()=>({config:{...initial,...patch}})});
+  assert.equal((await edit({weights:pair(101)})).status,422);
+  assert.equal((await edit({sites:['bad.example/<script>']})).status,422);
+  assert.equal((await edit({weights:pair(50)})).status,200);
+  assert.equal((await edit({weights:pair(10)})).status,409);
+});
+
+
+test('origin list follows bindings and preserves edits by ID across reordering', async () => {
+  const {RoutingAdmin,weightedOrigins} = await import('./worker.mjs');
+  const source = [{id:'east',weight:50},{id:'west',weight:30},{id:'north',weight:20}];
+  let saved = {version:2,auto:true,maintenance:false,sites:['net.zinc.run'],timeout:4000};
+  const obj = new RoutingAdmin({blockConcurrencyWhile:f=>f(),storage:{get:()=>saved,put:(_,c)=>saved=c}},
+    {ORIGINS:source,ROUTING:{put:()=>{}}});
+  const send = config=>obj.fetch({json:()=>({config})});
+  const config = await (await send(null)).json();
+  assert.deepEqual(config.weights,source);
+  config.weights[0].weight=10;
+  assert.equal((await send(config)).status,422);
+  config.weights[2].weight=60;
+  assert.equal((await send(config)).status,200);
+  source.reverse();
+  assert.deepEqual(weightedOrigins(source,saved).map(n=>n.weight),[60,30,10]);
+  assert.equal((await send({...saved,weights:[{id:'unknown',weight:100}]})).status,422);
+  source.push({id:'new',weight:20});
+  const updated=await (await send(null)).json();
+  assert.deepEqual(updated.weights.map(n=>n.weight),[50,25,8,17]);
+});

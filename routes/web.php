@@ -20,11 +20,13 @@ use Illuminate\Support\Facades\File;
 
 
 Route::get('/', function (Request $request) {
-    if (admin_setting('app_url') && admin_setting('safe_mode_enable', 0)) {
+    if (admin_setting('routing_maintenance', false)) {
+        return response('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>服务维护中</title><body style="text-align:center;margin-top:30vh;font-family:system-ui"><h2>服务维护中</h2>请稍后再试。</body></html>', 503, ['Cache-Control' => 'no-store']);
+    }
+    if (admin_setting('safe_mode_enable', 0)) {
         $requestHost = $request->getHost();
-        $configHost = parse_url(admin_setting('app_url'), PHP_URL_HOST);
-        
-        if ($requestHost !== $configHost) {
+        $configHost = parse_url((string) admin_setting('app_url'), PHP_URL_HOST);
+        if ($requestHost !== $configHost && !in_array($requestHost, (array) admin_setting('routing_sites', []), true)) {
             abort(403);
         }
     }

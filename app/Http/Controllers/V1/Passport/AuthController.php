@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\V1\Passport;
 
 use App\Helpers\ResponseEnum;
+use App\Utils\Helper;
 use App\Models\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Passport\AuthForget;
@@ -96,13 +97,7 @@ class AuthController extends Controller
     {
         // 处理直接通过token重定向
         if ($token = $request->input('token')) {
-            $redirect = '/#/login?verify=' . $token . '&redirect=' . ($request->input('redirect', 'dashboard'));
-
-            return redirect()->to(
-                admin_setting('app_url')
-                ? admin_setting('app_url') . $redirect
-                : url($redirect)
-            );
+            return redirect()->away(Helper::loginLink($token, $request->input('redirect')));
         }
 
         // 处理通过验证码登录

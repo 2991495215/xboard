@@ -118,16 +118,6 @@ $replace('i.balance?`¥${(i.balance/100).toFixed(2)}`:"¥0.00"', 'TS(i.balance)'
 $replace('i.commission_balance?`¥${(i.commission_balance/100).toFixed(2)}`:"¥0.00"', 'TS(i.commission_balance)');
 $replace('className:"text-sm text-muted-foreground",children:"¥"', 'className:"text-sm text-muted-foreground",children:"$"', 2);
 $replace('border-input px-3 py-1 shadow-sm",children:"¥"', 'border-input px-3 py-1 shadow-sm",children:"$"', 2);
-$replace('mZt=py({plan_change_enable:', 'mZt=py({checkout_protection_minutes:yy().int().min(0).max(1440).default(60),plan_change_enable:');
-$replace('fZt={plan_change_enable:', 'fZt={checkout_protection_minutes:60,plan_change_enable:');
-$replace('function _Zt(){const{t:e}=jy("settings"),', 'function _Zt(){const{t:e,i18n:zincI18n}=jy("settings"),zincZh=zincI18n.language?.startsWith("zh"),[zincMinutes,zincSetMinutes]=H.useState(null),');
-$replace('children:[Q.jsx($y,{control:r.control,name:"plan_change_enable"', <<<'JS'
-children:[Q.jsx($y,{control:r.control,name:"checkout_protection_minutes",render:({field})=>Q.jsxs(Gy,{children:[
-    Q.jsx(Zy,{className:"text-base",children:zincZh?"付款链接生成后，多久可以取消订单（分钟）":"Wait before cancelling an order with a payment link (minutes)"}),
-    Q.jsx(Xy,{children:zincZh?"默认 60 分钟，可填 0–1440。填 0 后，用户可立即取消待支付订单。":"Default: 60 minutes. Enter 0–1440. Set 0 to let users cancel unpaid orders immediately."}),
-    Q.jsx(Yy,{children:Q.jsx(u8e,{...field,type:"number",min:0,max:1440,step:1,disabled:!s?.data?.subscribe,className:"max-w-40",value:zincMinutes??field.value,onChange:event=>zincSetMinutes(event.target.value),onBlur:event=>{const value=event.target.valueAsNumber;if(!Number.isInteger(value)||value<0||value>1440){r.setError(field.name,{type:"validate",message:zincZh?"请输入 0 到 1440 之间的整数。":"Enter a whole number from 0 to 1440."});return;}r.clearErrors(field.name);zincSetMinutes(null);field.onChange(value);field.onBlur();}})}),
-    Q.jsx(Qy,{})]})}),Q.jsx($y,{control:r.control,name:"plan_change_enable"
-JS);
 $replace(<<<'BEFORE0'
 const n=await TT(t);
 BEFORE0, <<<'AFTER0'

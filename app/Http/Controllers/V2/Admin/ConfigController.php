@@ -19,6 +19,76 @@ class ConfigController extends Controller
 {
 
 
+    public function routing(Request $request)
+    {
+        $config = null;
+        $subscriptions = (string) admin_setting('subscribe_url', '');
+        if ($request->isMethod('post')) {
+            $config = $request->validate([
+                'version' => 'required|integer|min:1',
+                'weights' => 'required|array|min:1',
+                'weights.*' => 'required|array:id,weight',
+                'weights.*.id' => 'required|string|distinct',
+                'weights.*.weight' => 'required|integer|between:0,100',
+                'auto' => 'required|boolean',
+                'maintenance' => 'required|boolean',
+                'timeout' => 'required|integer|between:1,60000',
+                'sites' => 'required|array|min:1|max:50',
+                'sites.*' => ['required', 'string', 'distinct', 'max:253', 'regex:/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D'],
+            ]);
+            if ($request->has('subscriptions')) {
+                $request->validate([
+                    'subscriptions' => 'present|array',
+                    'subscriptions.*' => ['required', 'string', 'distinct', 'max:2048', 'url:https,http'],
+                ]);
+                $subscriptions = implode(',', $request->input('subscriptions'));
+            }
+            $config['weights'] = array_values(array_map(static fn ($node) => [
+                'id' => $node['id'], 'weight' => (int) $node['weight'],
+            ], $config['weights']));
+            if (array_sum(array_column($config['weights'], 'weight')) !== 100) {
+                return $this->fail([422, '源站权重合计须为 100%']);
+            }
+            foreach (['version','timeout'] as $key) $config[$key] = (int) $config[$key];
+            foreach (['auto','maintenance'] as $key) $config[$key] = (bool) $config[$key];
+            $config['sites'] = array_values($config['sites']);
+        }
+        $body = json_encode(['time' => time(), 'config' => $config], JSON_THROW_ON_ERROR);
+        $pair = sodium_crypto_sign_seed_keypair(hash_hkdf('sha256', config('app.key'), 32, 'zinc-routing-v1'));
+        $signature = sodium_crypto_sign_detached($body, sodium_crypto_sign_secretkey($pair));
+        try {
+            $res = \Illuminate\Support\Facades\Http::timeout(8)->withoutRedirecting()
+                ->withHeaders(['X-Routing-Signature' => base64_encode($signature)])
+                ->withBody($body, 'application/json')->post('https://net.zinc.run/_zinc/routing');
+        } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            return $this->fail([503, '分流服务连接超时，请刷新确认']);
+        }
+        if ($res->status() === 409) return $this->fail([409, '设置已变更，请刷新后再保存']);
+        if (!$res->ok() || !is_int($res->json('version'))) return $this->fail([503, '分流服务暂不可用']);
+        // Alternate domains can reach XBoard without passing through the primary Worker.
+        if ($config) {
+            $main = 'https://' . $res->json('sites.0');
+            $changes = [];
+            if (admin_setting('app_url') !== $main) $changes['app_url'] = $main;
+            if ((string) admin_setting('subscribe_url', '') !== $subscriptions) $changes['subscribe_url'] = $subscriptions;
+            if (admin_setting('routing_sites', []) !== $res->json('sites')) {
+                $changes['routing_sites'] = $res->json('sites');
+            }
+            if ((bool) admin_setting('routing_maintenance', false) !== $res->json('maintenance')) {
+                $changes['routing_maintenance'] = (int) $res->json('maintenance');
+            }
+            if ($changes) {
+                \Illuminate\Support\Facades\DB::transaction(function () use ($changes) {
+                    foreach ($changes as $name => $value) Setting::createOrUpdate($name, $value);
+                });
+                \Illuminate\Support\Facades\Cache::store('redis')->forget(\App\Support\Setting::CACHE_KEY);
+            }
+        }
+        return $this->success($res->json() + [
+            'subscriptions' => array_values(array_filter(array_map('trim', explode(',', $subscriptions)))),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
     public function getEmailTemplate()
     {
         $path = resource_path('views/mail/');
@@ -138,11 +208,13 @@ class ConfigController extends Controller
                 'pricing_currency' => PricingCurrency::storefront(),
                 'ticket_must_wait_reply' => (bool) admin_setting('ticket_must_wait_reply', 0),
             ],
+            'payment' => [
+                'checkout_protection_minutes' => Order::checkoutProtectionMinutes(),
+            ],
             'subscribe' => [
                 'plan_change_enable' => (bool) admin_setting('plan_change_enable', 1),
                 'reset_traffic_method' => (int) admin_setting('reset_traffic_method', 0),
                 'surplus_enable' => (bool) admin_setting('surplus_enable', 1),
-                'checkout_protection_minutes' => Order::checkoutProtectionMinutes(),
                 'new_order_event_id' => (int) admin_setting('new_order_event_id', 0),
                 'renew_order_event_id' => (int) admin_setting('renew_order_event_id', 0),
                 'change_order_event_id' => (int) admin_setting('change_order_event_id', 0),
@@ -195,6 +267,7 @@ class ConfigController extends Controller
             ],
             'safe' => [
                 'email_verify' => (bool) admin_setting('email_verify', 0),
+                'login_with_mail_link_enable' => (bool) admin_setting('login_with_mail_link_enable', false),
                 'safe_mode_enable' => (bool) admin_setting('safe_mode_enable', 0),
                 'secure_path' => admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key')))),
                 'email_disposable_block_enable' => (bool) admin_setting('email_disposable_block_enable', false),
@@ -220,8 +293,6 @@ class ConfigController extends Controller
                 'password_limit_enable' => (bool) admin_setting('password_limit_enable', 1),
                 'password_limit_count' => admin_setting('password_limit_count', 5),
                 'password_limit_expire' => admin_setting('password_limit_expire', 60),
-                // 保持向后兼容
-                'recaptcha_enable' => (bool) admin_setting('captcha_enable', 0)
             ],
             'subscribe_template' => [
                 'subscribe_template_singbox' => $this->formatTemplateContent(
@@ -240,6 +311,8 @@ class ConfigController extends Controller
     public function save(ConfigSave $request)
     {
         $data = $request->validated();
+        // Older subscription clients submit the entire form, including stale payment settings.
+        if (count($data) > 1) unset($data['checkout_protection_minutes']);
         if (!empty($data['email_disposable_block_enable'])) {
             $blocklist = app(\App\Services\Auth\DisposableEmailDomains::class);
             if (!$blocklist->hasList()) {

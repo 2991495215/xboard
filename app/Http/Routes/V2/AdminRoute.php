@@ -34,6 +34,7 @@ class AdminRoute
             $router->group([
                 'prefix' => 'config'
             ], function ($router) {
+                $router->match(['GET','POST'], '/routing', [ConfigController::class, 'routing']);
                 $router->get('/fetch', [ConfigController::class, 'fetch']);
                 $router->post('/save', [ConfigController::class, 'save']);
                 $router->get('/getEmailTemplate', [ConfigController::class, 'getEmailTemplate']);

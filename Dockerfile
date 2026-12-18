@@ -58,6 +58,7 @@ RUN composer install --no-cache --no-dev --no-security-blocking \
     && php .docker/admin-currency/admin-patch.php apply public/assets/admin \
     && php .docker/admin-currency/node-status-patch.php public/assets/admin \
     && php .docker/admin-currency/payment-monitor.php public/assets/admin \
+    && php .docker/admin-currency/routing.php public/assets/admin \
     && php artisan storage:link \
     && chown -R www:www /www \
     && chmod -R 775 /www \

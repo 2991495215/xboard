@@ -29,9 +29,6 @@ class ConfigSave extends FormRequest
         'stop_register' => '',
         'app_name' => '',
         'app_description' => '',
-        'app_url' => 'nullable|url',
-        'subscribe_url' => 'nullable|string',
-        'try_out_enable' => '',
         'try_out_plan_id' => 'integer',
         'try_out_hour' => 'numeric',
         'tos_url' => 'nullable|url',
@@ -79,8 +76,6 @@ class ConfigSave extends FormRequest
         'telegram_bot_enable' => '',
         'telegram_bot_token' => '',
         'telegram_webhook_url' => 'nullable|url',
-        'telegram_discuss_id' => '',
-        'telegram_channel_id' => '',
         'telegram_discuss_link' => ['nullable', 'url', 'regex:' . TelegramService::GROUP_LINK_PATTERN],
         // app
         'windows_version' => '',
@@ -100,7 +95,6 @@ class ConfigSave extends FormRequest
         'captcha_registration_enable' => 'boolean',
         'captcha_reset_enable' => 'boolean',
         'captcha_type' => 'in:recaptcha,turnstile,recaptcha-v3',
-        'recaptcha_enable' => 'boolean',
         'recaptcha_key' => '',
         'recaptcha_site_key' => '',
         'recaptcha_v3_secret_key' => '',
@@ -109,6 +103,7 @@ class ConfigSave extends FormRequest
         'turnstile_secret_key' => '',
         'turnstile_site_key' => '',
         'email_verify' => 'bool',
+        'login_with_mail_link_enable' => 'boolean',
         'safe_mode_enable' => 'boolean',
         'register_limit_by_ip_enable' => 'boolean',
         'register_limit_count' => 'integer',
@@ -140,8 +135,6 @@ class ConfigSave extends FormRequest
     {
         // illiteracy prompt
         return [
-            'app_url.url' => '站点URL格式不正确，必须携带http(s)://',
-            'subscribe_url.url' => '订阅URL格式不正确，必须携带http(s)://',
             'server_token.min' => '通讯密钥长度必须大于16位',
             'tos_url.url' => '服务条款URL格式不正确，必须携带http(s)://',
             'telegram_webhook_url.url' => 'Telegram Webhook地址格式不正确，必须携带http(s)://',

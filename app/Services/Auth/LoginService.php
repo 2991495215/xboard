@@ -161,15 +161,6 @@ class LoginService
 
         Cache::put($key, $user->id, 60);
 
-        $redirect = $redirect ?: 'dashboard';
-        $loginRedirect = '/#/login?verify=' . $code . '&redirect=' . rawurlencode($redirect);
-
-        if (admin_setting('app_url')) {
-            $url = admin_setting('app_url') . $loginRedirect;
-        } else {
-            $url = url($loginRedirect);
-        }
-
-        return $url;
+        return Helper::loginLink($code, $redirect);
     }
 }
