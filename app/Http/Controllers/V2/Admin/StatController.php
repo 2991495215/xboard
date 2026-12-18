@@ -29,9 +29,9 @@ class StatController extends Controller
             return !!$server->is_online;
         })->count();
         // 获取在线设备数和在线用户数
-        $onlineDevices = app(OnlineUserService::class)->totals()['online_devices'];
-        $onlineUsers = User::where('t', '>=', time() - 600)
-            ->count();
+        $totals = app(OnlineUserService::class)->totals();
+        $onlineDevices = $totals['online_devices'];
+        $onlineUsers = $totals['online_total'];
 
         // 获取今日流量统计
         $todayStart = strtotime('today');
@@ -287,9 +287,9 @@ class StatController extends Controller
         })->count();
 
         // 获取在线设备数和在线用户数
-        $onlineDevices = app(OnlineUserService::class)->totals()['online_devices'];
-        $onlineUsers = User::where('t', '>=', time() - 600)
-            ->count();
+        $totals = app(OnlineUserService::class)->totals();
+        $onlineDevices = $totals['online_devices'];
+        $onlineUsers = $totals['online_total'];
 
         // 获取今日流量统计
         $todayTraffic = StatServer::where('record_at', '>=', $todayStart)

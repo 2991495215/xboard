@@ -15,10 +15,15 @@ class OnlineUserService
         return count($this->snapshot());
     }
 
-    /** @return array<int, int|null> Unique IPs per account, or null for connections without device reports. */
+    /** @return array<int, int> Distinct IPs per account, or a lower bound without full IP data. */
     public function snapshot(): array
     {
-        return Cache::remember('online:device-counts:v1', 15, static function () {
+        return $this->summary()['counts'];
+    }
+
+    private function summary(): array
+    {
+        return Cache::remember('online:device-counts:v2', 15, static function () {
             $connectionKeys = Redis::connection('cache')->keys('*USER_ONLINE_CONN_*');
             $deviceIds = self::extractUserIds(Redis::keys('user_devices:*'));
             $counts = array_map('count', app(DeviceStateService::class)->getUsersDevices($deviceIds));
@@ -28,15 +33,32 @@ class OnlineUserService
                     $keys[$match[1]] = (int) $match[2];
                 }
             }
+            $reported = [];
             foreach (array_chunk(array_keys($keys), 200) as $batch) {
                 foreach (Cache::many($batch) as $key => $value) {
-                    if ((int) $value > 0 && !isset($counts[$keys[$key]])) {
-                        $counts[$keys[$key]] = null;
+                    if ((int) $value > 0) {
+                        $reported[$keys[$key]][] = (int) $value;
                     }
                 }
             }
-            return $counts;
+            return self::mergeDeviceCounts($counts, $reported);
         });
+    }
+
+    /** @param array<int, list<int>> $reported Per-node distinct IP counts from periodic reports. */
+    public static function mergeDeviceCounts(array $counts, array $reported): array
+    {
+        $partial = false;
+        foreach ($reported as $userId => $nodes) {
+            // The same IP may appear on multiple nodes. Never add counts or renew stale IPs.
+            $known = $counts[$userId] ?? 0;
+            $largest = max($nodes);
+            if ($largest > $known) {
+                $counts[$userId] = $largest;
+                $partial = true;
+            }
+        }
+        return ['counts' => $counts, 'partial' => $partial];
     }
 
     public function devicesFor(int $userId): ?int
@@ -47,12 +69,10 @@ class OnlineUserService
 
     public function totals(): array
     {
-        $counts = $this->snapshot();
-        $partial = in_array(null, $counts, true);
-        $reported = array_sum($counts);
+        ['counts' => $counts, 'partial' => $partial] = $this->summary();
         return [
             'online_total' => count($counts),
-            'online_devices' => $partial && !$reported ? null : $reported,
+            'online_devices' => array_sum($counts),
             'online_devices_partial' => $partial,
         ];
     }
